@@ -33,7 +33,8 @@ let chatSending = false;
 let chatReady = false;
 let unsubscribeSchedule = null;
 let activeSchedule = null;
-let scheduleSlots = [];
+let calendarEntries = [];
+let calendarDate = null;
 let scheduleReady = false;
 let authGeneration = 0;
 let listingsStatus = "signed-out";
@@ -398,87 +399,160 @@ function openChat(id) {
     });
 }
 
-function formatAvailability(time) {
-  return time.toDate().toLocaleString(undefined, {
-    weekday: "short", year: "numeric", month: "short", day: "numeric",
-    hour: "numeric", minute: "2-digit"
+function formatCalendarDate(date) {
+  const pad = number => String(number).padStart(2, "0");
+  return `${pad(date.getDate())}/${pad(date.getMonth() + 1)}/${date.getFullYear()}`;
+}
+
+function formatCalendarTime(milliseconds) {
+  const date = new Date(milliseconds);
+  return `${formatCalendarDate(date)} ${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+}
+
+function calendarDayEnd(date) {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1).getTime();
+}
+
+function overlaps(firstStart, firstEnd, secondStart, secondEnd) {
+  return firstStart < secondEnd && secondStart < firstEnd;
+}
+
+function readCalendarIntervals(snapshot) {
+  if (!snapshot.exists) return [];
+  const intervals = snapshot.data().intervals;
+  if (!Array.isArray(intervals) || intervals.some(item =>
+    !item || !Number.isSafeInteger(item.start) || !Number.isSafeInteger(item.end) || item.start >= item.end)) {
+    throw new Error("Invalid calendar data. Please contact support.");
+  }
+  return intervals;
+}
+
+function timeOnCalendarDate(value, day = calendarDate) {
+  if (!/^\d{2}:\d{2}$/.test(value)) throw new Error("Choose a valid time.");
+  const [hours, minutes] = value.split(":").map(Number);
+  const date = new Date(day.getFullYear(), day.getMonth(), day.getDate(), hours, minutes);
+  if (date.getHours() !== hours || date.getMinutes() !== minutes) throw new Error("That time does not exist in your time zone.");
+  return date.getTime();
+}
+
+async function updateUnavailable(entry, remove) {
+  const user = auth?.currentUser;
+  const swap = activeSchedule;
+  if (!user || !swap || !scheduleReady) throw new Error("Reopen scheduling and try again.");
+  const swapRef = db.collection("swaps").doc(swap.id);
+  const calendarRef = swapRef.collection("calendar").doc(user.uid);
+  await db.runTransaction(async transaction => {
+    const [current, calendar] = await Promise.all([transaction.get(swapRef), transaction.get(calendarRef)]);
+    if (!current.exists || current.data().status !== "accepted") throw new Error("This swap is no longer available.");
+    const intervals = readCalendarIntervals(calendar).filter(item => item.end > Date.now());
+    if (remove) {
+      const index = intervals.findIndex(item => item.start === entry.start && item.end === entry.end);
+      if (index < 0) throw new Error("That unavailable time has already been removed.");
+      intervals.splice(index, 1);
+    } else {
+      if (intervals.length >= 200) throw new Error("Remove an unavailable time before adding another.");
+      if (intervals.some(item => item.start === entry.start && item.end === entry.end)) throw new Error("That unavailable time is already on your calendar.");
+      intervals.push(entry);
+      const lesson = current.data();
+      if (["proposed", "confirmed"].includes(lesson.lessonStatus)
+        && overlaps(entry.start, entry.end, lesson.lessonStart.toMillis(), lesson.lessonEnd.toMillis())) {
+        transaction.update(swapRef, { lessonStatus: null });
+      }
+    }
+    transaction.set(calendarRef, { intervals });
   });
 }
 
 function renderSchedule() {
   const user = auth?.currentUser;
   const swap = activeSchedule;
-  if (!user || !swap) return;
-  $("#schedule-selected").textContent = swap.scheduledAt
-    ? `Selected lesson time: ${formatAvailability(swap.scheduledAt)}`
-    : "No lesson time selected yet.";
-  $("#cancel-lesson").hidden = !swap.scheduledAt;
-  $("#calendar-actions").hidden = !swap.scheduledAt;
+  if (!user || !swap || !calendarDate) return;
+  const hasLesson = ["proposed", "confirmed"].includes(swap.lessonStatus);
+  const legacy = !("lessonStatus" in swap) && swap.scheduledAt;
+  if (hasLesson) {
+    const label = swap.lessonStatus === "confirmed" ? "Confirmed" : swap.lessonProposer === user.uid ? "Waiting for their confirmation" : "Waiting for your confirmation";
+    $("#schedule-selected").textContent = `${label}: ${formatCalendarTime(swap.lessonStart.toMillis())} – ${formatCalendarTime(swap.lessonEnd.toMillis())}`;
+  } else if (legacy) {
+    $("#schedule-selected").textContent = `Previous time: ${formatCalendarTime(swap.scheduledAt.toMillis())}. Propose it again so both people can confirm.`;
+  } else {
+    $("#schedule-selected").textContent = "No lesson time confirmed.";
+  }
+  $("#confirm-lesson").hidden = !(swap.lessonStatus === "proposed" && swap.lessonProposer !== user.uid);
+  $("#confirm-lesson").disabled = !scheduleReady;
+  $("#cancel-lesson").hidden = !hasLesson;
+  $("#cancel-lesson").disabled = !scheduleReady;
+  $("#calendar-actions").hidden = swap.lessonStatus !== "confirmed";
   $("#meeting-type").value = swap.meetingType || "";
+  $("#meeting-type").disabled = !scheduleReady;
+  $("#availability-form button").disabled = !scheduleReady;
+  $("#proposal-form button").disabled = !scheduleReady;
+  $("#calendar-date").textContent = `Selected date: ${formatCalendarDate(calendarDate)}`;
+  $("#calendar-month").textContent = calendarDate.toLocaleDateString("en-GB", { month: "long", year: "numeric" });
+
+  const grid = $("#calendar-grid");
+  grid.replaceChildren();
+  for (const day of ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]) {
+    const label = document.createElement("span");
+    label.textContent = day;
+    grid.append(label);
+  }
+  const year = calendarDate.getFullYear();
+  const month = calendarDate.getMonth();
+  for (let i = 0; i < new Date(year, month, 1).getDay(); i++) grid.append(document.createElement("span"));
+  const days = new Date(year, month + 1, 0).getDate();
+  for (let day = 1; day <= days; day++) {
+    const date = new Date(year, month, day);
+    const end = calendarDayEnd(date);
+    const entries = calendarEntries.filter(item => overlaps(date.getTime(), end, item.start, item.end));
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = `calendar-day${day === calendarDate.getDate() ? " selected" : ""}`;
+    button.setAttribute("aria-pressed", String(day === calendarDate.getDate()));
+    button.setAttribute("aria-label", `${formatCalendarDate(date)}${entries.some(item => item.ownerId === user.uid) ? ", you unavailable" : ""}${entries.some(item => item.ownerId !== user.uid) ? ", they are unavailable" : ""}`);
+    button.textContent = day;
+    const marks = document.createElement("span");
+    marks.className = "calendar-marks";
+    marks.setAttribute("aria-hidden", "true");
+    marks.textContent = `${entries.some(item => item.ownerId === user.uid) ? "●" : ""}${entries.some(item => item.ownerId !== user.uid) ? "◆" : ""}`;
+    button.append(marks);
+    button.addEventListener("click", () => { calendarDate = date; renderSchedule(); });
+    grid.append(button);
+  }
   const list = $("#availability-list");
   list.replaceChildren();
-  const otherId = swap.senderId === user.uid ? swap.recipientId : swap.senderId;
-  const own = scheduleSlots.filter(slot => slot.ownerId === user.uid);
-  const other = scheduleSlots.filter(slot => slot.ownerId === otherId);
-  const matches = own.filter(slot => other.some(item => item.key === slot.key && item.startsAt.toMillis() === slot.startsAt.toMillis()));
-  const groups = [
-    { title: "Matching times", slots: matches, action: "Select" },
-    { title: "Your availability", slots: own, action: "Remove" },
-    { title: "Their availability", slots: other }
-  ];
-  for (const group of groups) {
-    const section = document.createElement("section");
-    section.className = "availability-group";
-    const heading = document.createElement("h3");
-    heading.textContent = group.title;
-    section.append(heading);
-    if (!group.slots.length) {
-      const empty = document.createElement("p");
-      empty.className = "schedule-help";
-      empty.textContent = "None yet.";
-      section.append(empty);
+  const selected = calendarEntries.filter(item => overlaps(calendarDate.getTime(), calendarDayEnd(calendarDate), item.start, item.end))
+    .sort((a, b) => a.start - b.start);
+  if (!selected.length) {
+    const empty = document.createElement("p");
+    empty.className = "schedule-help";
+    empty.textContent = "No unavailable times marked for this date.";
+    list.append(empty);
+  }
+  for (const entry of selected) {
+    const row = document.createElement("div");
+    row.className = "availability-slot";
+    const text = document.createElement("span");
+    text.textContent = `${entry.ownerId === user.uid ? "You" : "Them"}: ${formatCalendarTime(entry.start)} – ${formatCalendarTime(entry.end)}`;
+    row.append(text);
+    if (entry.ownerId === user.uid) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "outline-button";
+      button.textContent = "Remove";
+      button.disabled = !scheduleReady;
+      button.addEventListener("click", async () => {
+        button.disabled = true;
+        try {
+          await updateUnavailable(entry, true);
+        } catch (error) {
+          console.error("Could not remove unavailable time:", error);
+          $("#availability-status").textContent = error.message || "Could not remove that time. Please try again.";
+          button.disabled = false;
+        }
+      });
+      row.append(button);
     }
-    for (const slot of [...group.slots].sort((a, b) => a.startsAt.toMillis() - b.startsAt.toMillis())) {
-      const row = document.createElement("div");
-      row.className = "availability-slot";
-      const text = document.createElement("span");
-      text.textContent = formatAvailability(slot.startsAt);
-      row.append(text);
-      if (group.action) {
-        const button = document.createElement("button");
-        button.type = "button";
-        button.className = "outline-button";
-        button.textContent = group.action;
-        button.disabled = !scheduleReady;
-        button.addEventListener("click", async () => {
-          button.disabled = true;
-          try {
-            if (group.action === "Remove") {
-              const swapRef = db.collection("swaps").doc(swap.id);
-              const slotRef = swapRef.collection("availability").doc(slot.id);
-              await db.runTransaction(async transaction => {
-                const current = await transaction.get(swapRef);
-                if (!current.exists) throw new Error("The swap no longer exists.");
-                if (current.data().scheduleKey === slot.key) {
-                  transaction.update(swapRef, { scheduledAt: null, scheduleKey: null });
-                }
-                transaction.delete(slotRef);
-              });
-            } else {
-              await db.collection("swaps").doc(swap.id).update({ scheduledAt: slot.startsAt, scheduleKey: slot.key });
-              showToast("Lesson time selected");
-            }
-          } catch (error) {
-            console.error("Could not update availability:", error);
-            $("#availability-status").textContent = "Could not update the time. Check your connection and try again.";
-            button.disabled = false;
-          }
-        });
-        row.append(button);
-      }
-      section.append(row);
-    }
-    list.append(section);
+    list.append(row);
   }
 }
 
@@ -490,31 +564,32 @@ function openSchedule(id) {
     return;
   }
   activeSchedule = swap;
-  scheduleSlots = [];
+  calendarEntries = [];
+  const initialDate = swap.lessonStart?.toDate() || swap.scheduledAt?.toDate() || new Date();
+  calendarDate = new Date(initialDate.getFullYear(), initialDate.getMonth(), initialDate.getDate());
   scheduleReady = false;
-  $("#availability-time").value = "";
-  $("#availability-status").textContent = "Loading availability...";
-  $("#availability-form button").disabled = true;
-  $("#meeting-type").disabled = true;
-  $("#schedule-timezone").textContent = `Times shown in your time zone: ${Intl.DateTimeFormat().resolvedOptions().timeZone || "local time"}.`;
+  $("#availability-status").textContent = "Loading calendar...";
+  $("#schedule-timezone").textContent = `Dates are DD/MM/YYYY. Times shown in your time zone: ${Intl.DateTimeFormat().resolvedOptions().timeZone || "local time"}.`;
   renderSchedule();
   $("#schedule-dialog").showModal();
-  unsubscribeSchedule = db.collection("swaps").doc(id).collection("availability").onSnapshot(snapshot => {
+  unsubscribeSchedule = db.collection("swaps").doc(id).collection("calendar").onSnapshot(snapshot => {
     if (activeSchedule?.id !== id) return;
-    scheduleSlots = snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id }))
-      .filter(slot => slot.startsAt.toMillis() > Date.now());
-    scheduleReady = true;
-    $("#availability-status").textContent = "Add the same exact time as the other person to create a match.";
-    $("#availability-form button").disabled = false;
-    $("#meeting-type").disabled = false;
+    try {
+      calendarEntries = snapshot.docs.flatMap(doc => readCalendarIntervals(doc).map(item => ({ ...item, ownerId: doc.id })));
+      scheduleReady = true;
+      $("#availability-status").textContent = "";
+    } catch (error) {
+      console.error("Could not read calendar:", error);
+      scheduleReady = false;
+      $("#availability-status").textContent = "Could not read calendar data. Close scheduling and try again.";
+    }
     renderSchedule();
   }, error => {
     if (activeSchedule?.id !== id) return;
-    console.error("Could not load availability:", error);
+    console.error("Could not load calendar:", error);
     scheduleReady = false;
-    $("#availability-status").textContent = "Could not load availability. Close scheduling and try again.";
-    $("#availability-form button").disabled = true;
-    $("#meeting-type").disabled = true;
+    $("#availability-status").textContent = "Could not load the calendar. Close scheduling and try again.";
+    renderSchedule();
   });
 }
 
@@ -522,19 +597,20 @@ $("#schedule-dialog").addEventListener("close", () => {
   if (unsubscribeSchedule) unsubscribeSchedule();
   unsubscribeSchedule = null;
   activeSchedule = null;
-  scheduleSlots = [];
+  calendarEntries = [];
+  calendarDate = null;
   scheduleReady = false;
 });
 
 $("#add-to-calendar").addEventListener("click", () => {
   const swap = activeSchedule;
-  if (!swap?.scheduledAt) {
-    showToast("Select a lesson time before adding it to your calendar.");
+  if (swap?.lessonStatus !== "confirmed") {
+    showToast("Confirm a lesson time before adding it to your calendar.");
     return;
   }
   try {
     const formatDate = date => date.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
-    const start = swap.scheduledAt.toMillis();
+    const start = swap.lessonStart.toMillis();
     const calendar = [
       "BEGIN:VCALENDAR",
       "VERSION:2.0",
@@ -543,7 +619,7 @@ $("#add-to-calendar").addEventListener("click", () => {
       `UID:${Date.now()}-${Math.random().toString(36).slice(2)}@loop.local`,
       `DTSTAMP:${formatDate(new Date())}`,
       `DTSTART:${formatDate(new Date(start))}`,
-      `DTEND:${formatDate(new Date(start + 60 * 60 * 1000))}`,
+      `DTEND:${formatDate(new Date(swap.lessonEnd.toMillis()))}`,
       "SUMMARY:Loop skill swap lesson",
       "END:VEVENT",
       "END:VCALENDAR",
@@ -567,10 +643,10 @@ $("#cancel-lesson").addEventListener("click", async event => {
   const button = event.currentTarget;
   button.disabled = true;
   try {
-    await db.collection("swaps").doc(swap.id).update({ scheduledAt: null, scheduleKey: null });
+    await db.collection("swaps").doc(swap.id).update({ lessonStatus: null });
   } catch (error) {
     console.error("Could not clear lesson time:", error);
-    $("#availability-status").textContent = "Could not clear the selected time. Please try again.";
+    $("#availability-status").textContent = "Could not clear the lesson. Please try again.";
   } finally {
     button.disabled = false;
   }
@@ -578,37 +654,107 @@ $("#cancel-lesson").addEventListener("click", async event => {
 
 $("#availability-form").addEventListener("submit", async event => {
   event.preventDefault();
-  const user = auth?.currentUser;
-  const swap = activeSchedule;
-  const time = new Date($("#availability-time").value).getTime();
-  if (!user || !db || !swap || !scheduleReady || swap.status !== "accepted") {
-    showToast("Could not add availability. Reopen scheduling and try again.");
-    return;
-  }
-  if (!Number.isFinite(time) || time <= Date.now() || String(time).length !== 13) {
-    $("#availability-status").textContent = "Choose a future date and time.";
-    return;
-  }
-  const key = String(time);
-  if (scheduleSlots.some(slot => slot.ownerId === user.uid && slot.key === key)) {
-    $("#availability-status").textContent = "You already added that time.";
-    return;
-  }
   const button = $("#availability-form button");
   button.disabled = true;
   try {
-    await db.collection("swaps").doc(swap.id).collection("availability").doc(`${user.uid}_${key}`).set({
-      ownerId: user.uid,
-      key,
-      startsAt: firebase.firestore.Timestamp.fromMillis(time),
-      createdAt: firebase.firestore.FieldValue.serverTimestamp()
-    });
-    if (activeSchedule?.id === swap.id) $("#availability-time").value = "";
+    const allDay = $("#unavailable-all-day").checked;
+    const start = allDay ? calendarDate.getTime() : timeOnCalendarDate($("#unavailable-start").value);
+    let end = allDay ? calendarDayEnd(calendarDate) : timeOnCalendarDate($("#unavailable-end").value);
+    if (!allDay && end === start) throw new Error("Choose different start and end times, or select all day.");
+    if (!allDay && end < start) {
+      const nextDay = new Date(calendarDate.getFullYear(), calendarDate.getMonth(), calendarDate.getDate() + 1);
+      end = timeOnCalendarDate($("#unavailable-end").value, nextDay);
+    }
+    if (end <= Date.now()) throw new Error("Choose a date and time that has not passed.");
+    await updateUnavailable({ start, end }, false);
+    $("#availability-status").textContent = "Unavailable time added. Any overlapping lesson was cleared.";
   } catch (error) {
-    console.error("Could not add availability:", error);
-    if (activeSchedule?.id === swap.id) $("#availability-status").textContent = "Could not add that time. Check your connection and try again.";
+    console.error("Could not add unavailable time:", error);
+    $("#availability-status").textContent = error.message || "Could not add that time. Please try again.";
   } finally {
-    if (activeSchedule?.id === swap.id) button.disabled = !scheduleReady;
+    button.disabled = !scheduleReady;
+  }
+});
+
+$("#calendar-previous").addEventListener("click", () => {
+  calendarDate = new Date(calendarDate.getFullYear(), calendarDate.getMonth() - 1, 1);
+  renderSchedule();
+});
+$("#calendar-next").addEventListener("click", () => {
+  calendarDate = new Date(calendarDate.getFullYear(), calendarDate.getMonth() + 1, 1);
+  renderSchedule();
+});
+$("#unavailable-all-day").addEventListener("change", event => {
+  $("#unavailable-times").hidden = event.currentTarget.checked;
+});
+
+async function saveLesson(start, end, confirm) {
+  const user = auth?.currentUser;
+  const swap = activeSchedule;
+  if (!user || !swap || !db || !scheduleReady) throw new Error("Reopen scheduling and try again.");
+  const swapRef = db.collection("swaps").doc(swap.id);
+  await db.runTransaction(async transaction => {
+    const [current, senderCalendar, recipientCalendar] = await Promise.all([
+      transaction.get(swapRef),
+      transaction.get(swapRef.collection("calendar").doc(swap.senderId)),
+      transaction.get(swapRef.collection("calendar").doc(swap.recipientId))
+    ]);
+    if (!current.exists || current.data().status !== "accepted") throw new Error("This swap is no longer available.");
+    const lesson = current.data();
+    if (confirm) {
+      if (lesson.lessonStatus !== "proposed" || lesson.lessonProposer === user.uid) throw new Error("This proposal has changed. Please review it again.");
+      start = lesson.lessonStart.toMillis();
+      end = lesson.lessonEnd.toMillis();
+    }
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start <= Date.now() || end <= start) {
+      throw new Error("Choose a future time and a valid duration.");
+    }
+    const unavailable = [...readCalendarIntervals(senderCalendar), ...readCalendarIntervals(recipientCalendar)];
+    if (unavailable.some(item => overlaps(start, end, item.start, item.end))) {
+      throw new Error("This lesson overlaps an unavailable time. Choose another time.");
+    }
+    if (confirm) {
+      transaction.update(swapRef, { lessonStatus: "confirmed" });
+    } else {
+      transaction.update(swapRef, {
+        lessonStart: firebase.firestore.Timestamp.fromMillis(start),
+        lessonEnd: firebase.firestore.Timestamp.fromMillis(end),
+        lessonProposer: user.uid,
+        lessonStatus: "proposed"
+      });
+    }
+  });
+}
+
+$("#proposal-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const button = $("#proposal-form button");
+  button.disabled = true;
+  try {
+    const start = timeOnCalendarDate($("#proposal-time").value);
+    const minutes = Number($("#proposal-duration").value);
+    if (!Number.isSafeInteger(minutes) || minutes < 1) throw new Error("Enter a duration of at least one minute.");
+    await saveLesson(start, start + minutes * 60000, false);
+    $("#availability-status").textContent = "Proposed. The other person must confirm.";
+  } catch (error) {
+    console.error("Could not propose lesson:", error);
+    $("#availability-status").textContent = error.message || "Could not propose the lesson. Please try again.";
+  } finally {
+    button.disabled = !scheduleReady;
+  }
+});
+
+$("#confirm-lesson").addEventListener("click", async event => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    await saveLesson(null, null, true);
+    $("#availability-status").textContent = "Lesson confirmed.";
+  } catch (error) {
+    console.error("Could not confirm lesson:", error);
+    $("#availability-status").textContent = error.message || "Could not confirm the lesson. Please try again.";
+  } finally {
+    button.disabled = !scheduleReady;
   }
 });
 
@@ -962,7 +1108,8 @@ if (auth) {
     if (unsubscribeSchedule) unsubscribeSchedule();
     unsubscribeSchedule = null;
     activeSchedule = null;
-    scheduleSlots = [];
+    calendarEntries = [];
+    calendarDate = null;
     scheduleReady = false;
     skills.length = 0;
     state.incomingSwaps = [];

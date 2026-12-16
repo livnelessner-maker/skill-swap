@@ -158,7 +158,7 @@
       <div class="tutorial-step" hidden>
         <span class="tutorial-number">04</span>
         <h3>Try a swap</h3>
-        <p>On someone else's card, choose <strong>Propose a swap</strong> or <strong>Offer to teach</strong>. Open <strong>Chat</strong> to message the other person. Once accepted, use <strong>Schedule</strong> to find a time you both added.</p>
+        <p>On someone else's card, choose <strong>Propose a swap</strong> or <strong>Offer to teach</strong>. Open <strong>Chat</strong> to message the other person. Once accepted, use <strong>Schedule</strong> to mark unavailable times and agree on a lesson.</p>
         <p class="tutorial-notice">Listings are visible to signed-in users. Swap requests and messages are visible only to the sender and recipient.</p>
       </div>
       <div class="tutorial-actions">
@@ -285,12 +285,13 @@
         <button class="close-button" type="button" data-close aria-label="Close scheduling">×</button>
       </div>
       <p class="schedule-help" id="schedule-timezone"></p>
-      <p class="schedule-help">Both people add exact times. Matching times appear below; either person can select one.</p>
+      <p class="schedule-help">Mark times you cannot meet. Both people can see this calendar. A lesson is confirmed only when the other person accepts it.</p>
       <p class="schedule-selected" id="schedule-selected"></p>
-      <button class="outline-button" id="cancel-lesson" type="button" hidden>Clear selected time</button>
+      <button class="primary-button" id="confirm-lesson" type="button" hidden>Confirm lesson</button>
+      <button class="outline-button" id="cancel-lesson" type="button" hidden>Clear lesson</button>
       <div id="calendar-actions" hidden>
         <button class="outline-button" id="add-to-calendar" type="button">Add to calendar</button>
-        <p class="schedule-help">Downloads a calendar file for a one-hour lesson; you can change the duration in your calendar. Changes in Loop won't update your calendar automatically.</p>
+        <p class="schedule-help">Downloads a calendar file. Changes in Loop won't update your calendar automatically.</p>
       </div>
       <label for="meeting-type">Meeting type</label>
       <select id="meeting-type">
@@ -301,15 +302,33 @@
         <option value="in-person">In person</option>
       </select>
       <p class="schedule-help">Arrange the call, link, or meeting place privately in chat. Consider a public place when meeting in person. Loop does not create or host meetings.</p>
+      <div class="calendar-heading">
+        <button class="outline-button" type="button" id="calendar-previous" aria-label="Previous month">‹</button>
+        <strong id="calendar-month"></strong>
+        <button class="outline-button" type="button" id="calendar-next" aria-label="Next month">›</button>
+      </div>
+      <div class="calendar-grid" id="calendar-grid" aria-label="Choose a date"></div>
+      <p class="schedule-help">● Your unavailable time &nbsp; ◆ Their unavailable time</p>
+      <h3 id="calendar-date"></h3>
+      <div id="availability-list"></div>
       <form id="availability-form" class="availability-form">
-        <label for="availability-time">Add a time you are available</label>
-        <div>
-          <input id="availability-time" type="datetime-local" required>
-          <button class="primary-button" type="submit">Add</button>
+        <label><input id="unavailable-all-day" type="checkbox"> Unavailable all day</label>
+        <div id="unavailable-times" class="calendar-fields">
+          <label>From <input id="unavailable-start" type="time"></label>
+          <label>Until <input id="unavailable-end" type="time"></label>
         </div>
+        <p class="schedule-help">An end time earlier than the start means the following day.</p>
+        <button class="outline-button" type="submit">Add unavailable time</button>
+      </form>
+      <form id="proposal-form" class="availability-form">
+        <h3>Propose a lesson</h3>
+        <div class="calendar-fields">
+          <label>Start time <input id="proposal-time" type="time" required></label>
+          <label>Duration (minutes) <input id="proposal-duration" type="number" min="1" step="1" value="60" required></label>
+        </div>
+        <button class="primary-button" type="submit">Propose time</button>
       </form>
       <p class="schedule-help" id="availability-status" role="status"></p>
-      <div id="availability-list"></div>
     </div>
   </dialog>
 

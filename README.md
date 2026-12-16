@@ -31,7 +31,7 @@ Firebase web configuration is public client configuration, not an administrator 
 2. Open the database **Rules** tab, replace its contents with `firestore.rules`, and publish the rules. Do not use test-mode rules for production.
 3. Sign in on the browser and origin where older listings were created. Listings belonging to that Firebase account are copied to Firestore automatically; the original local data remains untouched. `file://`, `localhost`, and the hosted site have separate browser storage.
 
-Only signed-in users can read listings. Only the owner can create or delete their listing; updates are not supported. Swap requests, messages, and availability are visible only to the sender and recipient; only the recipient can accept or decline a request. For an accepted swap, both participants can add exact available times, select a match, and choose a phone call, Google Meet, Zoom, or an in-person meeting. Participants arrange the meeting and share details in chat; Loop does not create or host meetings. Times are displayed in each user's local time zone. Either participant can download the selected time as a one-hour calendar event and adjust the duration in their calendar. The downloaded event does not update automatically if the swap changes. Saved skills remain local to one browser. Requests from the earlier local-only demo were never sent and must be submitted again.
+Only signed-in users can read listings. Only the owner can create or delete their listing; updates are not supported. Swap requests, messages, and calendars are visible only to the sender and recipient; only the recipient can accept or decline a request. For an accepted swap, participants mark unavailable days or time ranges on a shared calendar. Either participant can propose a time and duration outside those ranges; the other person must confirm it. Adding an overlapping unavailable time clears the proposal or confirmed lesson. Previous lesson times must be proposed and confirmed again; old availability entries are not carried over. Participants choose a phone call, Google Meet, Zoom, or an in-person meeting and arrange details in chat; Loop does not create or host meetings. Dates use DD/MM/YYYY, and times are displayed in each user's local time zone. Either participant can download a confirmed lesson as a calendar event; downloaded events do not update automatically if the swap changes. Saved skills remain local to one browser. Requests from the earlier local-only demo were never sent and must be submitted again.
 
 ## Features
 
@@ -42,7 +42,7 @@ Only signed-in users can read listings. Only the owner can create or delete thei
 - Saved skills
 - Editable local profile
 - Swap requests with recipient acceptance or decline and private chat
-- Matching availability and meeting type selection for accepted swaps
+- Shared unavailable-time calendar and confirmed lesson scheduling for accepted swaps
 - Light and dark themes
 - Responsive mobile navigation
 

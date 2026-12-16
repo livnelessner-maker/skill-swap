@@ -92,21 +92,41 @@ service cloud.firestore {
           && (
             (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['meetingType'])
               && request.resource.data.meetingType in ['phone', 'google-meet', 'zoom', 'in-person'])
-            || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['scheduledAt', 'scheduleKey'])
+            || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lessonStart', 'lessonEnd', 'lessonProposer', 'lessonStatus'])
+              && request.resource.data.lessonStatus == 'proposed'
+              && request.resource.data.lessonProposer == request.auth.uid
+              && request.resource.data.lessonStart is timestamp
+              && request.resource.data.lessonStart > request.time
+              && request.resource.data.lessonEnd is timestamp
+              && request.resource.data.lessonEnd > request.resource.data.lessonStart)
+            || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lessonStatus'])
               && (
-                (request.resource.data.scheduleKey == null && request.resource.data.scheduledAt == null)
-                || (request.resource.data.scheduleKey is string
-                  && request.resource.data.scheduleKey.matches('^[0-9]{13}$')
-                  && request.resource.data.scheduledAt is timestamp
-                  && request.resource.data.scheduledAt > request.time
-                  && exists(/databases/$(database)/documents/swaps/$(swapId)/availability/$(resource.data.senderId + '_' + request.resource.data.scheduleKey))
-                  && exists(/databases/$(database)/documents/swaps/$(swapId)/availability/$(resource.data.recipientId + '_' + request.resource.data.scheduleKey))
-                  && get(/databases/$(database)/documents/swaps/$(swapId)/availability/$(resource.data.senderId + '_' + request.resource.data.scheduleKey)).data.startsAt == request.resource.data.scheduledAt
-                  && get(/databases/$(database)/documents/swaps/$(swapId)/availability/$(resource.data.recipientId + '_' + request.resource.data.scheduleKey)).data.startsAt == request.resource.data.scheduledAt)
+                request.resource.data.lessonStatus == null
+                || (resource.data.lessonStatus == 'proposed'
+                  && resource.data.lessonProposer != request.auth.uid
+                  && resource.data.lessonStart > request.time
+                  && request.resource.data.lessonStatus == 'confirmed')
               ))
           ))
       );
       allow delete: if false;
+
+      match /calendar/{userId} {
+        function participant() {
+          return signedIn()
+            && (get(/databases/$(database)/documents/swaps/$(swapId)).data.senderId == request.auth.uid
+              || get(/databases/$(database)/documents/swaps/$(swapId)).data.recipientId == request.auth.uid);
+        }
+        allow read: if participant();
+        allow create, update: if participant()
+          && userId == request.auth.uid
+          && get(/databases/$(database)/documents/swaps/$(swapId)).data.status == 'accepted'
+          && request.resource.data.keys().hasOnly(['intervals'])
+          && request.resource.data.keys().hasAll(['intervals'])
+          && request.resource.data.intervals is list
+          && request.resource.data.intervals.size() <= 200;
+        allow delete: if false;
+      }
 
       match /availability/{slotId} {
         function participant() {
