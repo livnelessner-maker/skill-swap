@@ -19,7 +19,7 @@
     <nav class="main-nav" aria-label="Primary navigation">
       <button class="nav-link active" data-view="offered">Offered</button>
       <button class="nav-link" data-view="wanted">Wanted</button>
-      <button class="nav-link" data-view="swaps">My swaps <span class="nav-count" id="swap-count">0</span></button>
+      <button class="nav-link" data-view="swaps">Chat <span class="nav-count" id="swap-count">0</span></button>
       <button class="nav-link" data-view="saved">Saved</button>
     </nav>
     <div class="header-actions">
@@ -158,8 +158,8 @@
       <div class="tutorial-step" hidden>
         <span class="tutorial-number">04</span>
         <h3>Try a swap</h3>
-        <p>On someone else's card, choose <strong>Propose a swap</strong> or <strong>Offer to teach</strong>. You can view the request under <strong>My swaps</strong>.</p>
-        <p class="tutorial-notice"><strong>Note:</strong> Listings are visible to signed-in users. Swap requests stay in this browser and are not sent to other people yet.</p>
+        <p>On someone else's card, choose <strong>Propose a swap</strong> or <strong>Offer to teach</strong>. Open <strong>Chat</strong> to message the other person. Once accepted, use <strong>Schedule</strong> to find a time you both added.</p>
+        <p class="tutorial-notice">Listings are visible to signed-in users. Swap requests and messages are visible only to the sender and recipient.</p>
       </div>
       <div class="tutorial-actions">
         <button class="outline-button" id="tutorial-back" type="button" hidden>Back</button>
@@ -258,8 +258,59 @@
       <label>Your offer<input name="offer" required maxlength="60" placeholder="What will you share?"></label>
       <label>A note<textarea name="message" rows="3" maxlength="240" placeholder="Introduce yourself and suggest a time…"></textarea></label>
       <button class="primary-button full-button" type="submit">Send swap request</button>
-      <p class="form-note">This demo keeps requests locally on this device.</p>
+      <p class="form-note">Only you and the recipient can see this request.</p>
     </form>
+  </dialog>
+
+  <dialog id="chat-dialog" class="modal chat-modal" aria-labelledby="chat-title">
+    <div class="chat-content">
+      <div class="modal-top">
+        <div><span class="section-kicker">SWAP CONVERSATION</span><h2 id="chat-title">Chat</h2></div>
+        <button class="close-button" type="button" data-close aria-label="Close chat">×</button>
+      </div>
+      <div id="chat-messages" class="chat-messages" role="log" aria-live="polite" aria-label="Messages"></div>
+      <p class="chat-status" id="chat-status" role="status"></p>
+      <form id="chat-form" class="chat-form">
+        <label class="sr-only" for="chat-message">Message</label>
+        <textarea id="chat-message" name="message" rows="2" maxlength="1000" required placeholder="Write a message..."></textarea>
+        <button class="primary-button" type="submit">Send</button>
+      </form>
+    </div>
+  </dialog>
+
+  <dialog id="schedule-dialog" class="modal" aria-labelledby="schedule-title">
+    <div class="schedule-content">
+      <div class="modal-top">
+        <div><span class="section-kicker">PLAN YOUR LESSON</span><h2 id="schedule-title">Find a time</h2></div>
+        <button class="close-button" type="button" data-close aria-label="Close scheduling">×</button>
+      </div>
+      <p class="schedule-help" id="schedule-timezone"></p>
+      <p class="schedule-help">Both people add exact times. Matching times appear below; either person can select one.</p>
+      <p class="schedule-selected" id="schedule-selected"></p>
+      <button class="outline-button" id="cancel-lesson" type="button" hidden>Clear selected time</button>
+      <div id="calendar-actions" hidden>
+        <button class="outline-button" id="add-to-calendar" type="button">Add to calendar</button>
+        <p class="schedule-help">Downloads a calendar file for a one-hour lesson; you can change the duration in your calendar. Changes in Loop won't update your calendar automatically.</p>
+      </div>
+      <label for="meeting-type">Meeting type</label>
+      <select id="meeting-type">
+        <option value="" disabled>Not selected</option>
+        <option value="phone">Phone call</option>
+        <option value="google-meet">Google Meet</option>
+        <option value="zoom">Zoom</option>
+        <option value="in-person">In person</option>
+      </select>
+      <p class="schedule-help">Arrange the call, link, or meeting place privately in chat. Consider a public place when meeting in person. Loop does not create or host meetings.</p>
+      <form id="availability-form" class="availability-form">
+        <label for="availability-time">Add a time you are available</label>
+        <div>
+          <input id="availability-time" type="datetime-local" required>
+          <button class="primary-button" type="submit">Add</button>
+        </div>
+      </form>
+      <p class="schedule-help" id="availability-status" role="status"></p>
+      <div id="availability-list"></div>
+    </div>
   </dialog>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>

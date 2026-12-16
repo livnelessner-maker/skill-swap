@@ -126,6 +126,7 @@ h1 em { color: var(--green); font-weight: 400; }
 .primary-button { color: white; background: var(--green); border: 1px solid var(--green); }
 .primary-button:hover { background: #103c2c; }
 .filter-row { display: flex; justify-content: space-between; gap: 20px; align-items: center; margin-bottom: 24px; }
+.filter-row[hidden], .how-it-works[hidden] { display: none; }
 .filters { display: flex; gap: 7px; flex-wrap: wrap; }
 .filter-chip { border: 1px solid var(--line); background: transparent; border-radius: 20px; padding: 8px 15px; font-size: 12px; cursor: pointer; white-space: nowrap; }
 .filter-chip.active { color: white; background: var(--green); border-color: var(--green); }
@@ -168,9 +169,36 @@ h1 em { color: var(--green); font-weight: 400; }
 .swap-row-content { flex: 1; }
 .swap-row h3 { font-family: "DM Serif Display", Georgia, serif; font-size: 21px; margin: 0 0 5px; }
 .swap-row p { color: var(--muted); font-size: 12px; margin: 0; }
-.status-pill { padding: 7px 10px; border-radius: 20px; background: #fff0d7; color: #8a5b22; font-size: 10px; font-weight: 700; }
+.swap-row .swap-message { margin-top: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.swap-actions { display: flex; gap: 8px; }
+.swap-chat-button { white-space: nowrap; }
+.status-pill { padding: 7px 10px; border-radius: 20px; background: #fff0d7; color: #8a5b22; font-size: 10px; font-weight: 700; text-transform: capitalize; }
 .status-pill.accepted { color: var(--green); background: var(--lime-light); }
 .confirm-button { padding: 8px 11px; font-size: 11px; }
+.chat-content { padding: 29px; }
+.chat-content .modal-top { margin-bottom: 16px; }
+.chat-messages { display: flex; flex-direction: column; gap: 10px; height: min(40vh, 300px); overflow-y: auto; padding: 12px; background: var(--paper); border: 1px solid var(--line); border-radius: 8px; }
+.chat-message { align-self: flex-start; max-width: 85%; padding: 10px 12px; border-radius: 10px; background: var(--lime-light); color: var(--ink); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; white-space: pre-wrap; }
+.chat-message.own { align-self: flex-end; background: var(--green); color: white; }
+.chat-message strong { display: block; font-size: 10px; margin-bottom: 3px; }
+.chat-status { min-height: 18px; margin: 8px 0; color: var(--muted); font-size: 11px; }
+.modal .chat-form { display: flex; align-items: flex-end; gap: 8px; padding: 0; }
+.chat-form textarea { flex: 1; min-width: 0; }
+.chat-form button { min-height: 44px; }
+.schedule-content { padding: 29px; }
+.schedule-content .modal-top { margin-bottom: 12px; }
+.schedule-content > label, .availability-form label { display: block; margin: 14px 0 7px; font-size: 11px; font-weight: 700; }
+.schedule-content > select, .availability-form input { width: 100%; padding: 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--paper); color: var(--ink); }
+.schedule-help { color: var(--muted); font-size: 11px; line-height: 1.5; }
+.schedule-selected { padding: 10px; border-radius: 6px; background: var(--lime-light); font-size: 12px; }
+.modal .availability-form { padding: 0; }
+.availability-form > div { display: flex; gap: 8px; }
+.availability-form input { min-width: 0; }
+.availability-group { margin-top: 15px; }
+.availability-group h3 { font-size: 12px; margin: 0 0 7px; }
+.availability-slot { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 7px 0; border-top: 1px solid var(--line); font-size: 11px; }
+.availability-slot button { padding: 7px 9px; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 
 .how-it-works { margin: 0 auto 80px; max-width: 1260px; padding: 55px 56px; display: grid; grid-template-columns: .8fr 1.2fr; gap: 70px; background: #edf1df; border-radius: 12px; }
 .how-it-works h2 { font-size: 40px; margin-top: 9px; line-height: 1.08; }

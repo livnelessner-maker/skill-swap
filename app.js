@@ -10,7 +10,8 @@ const state = {
   sort: "recent",
   profile: readStorage("loop-profile", null),
   saved: new Set(readStorage("loop-saved", [])),
-  swaps: readStorage("loop-swaps", []),
+  incomingSwaps: [],
+  outgoingSwaps: [],
   activeSkill: null
 };
 
@@ -25,8 +26,18 @@ const auth = firebaseReady
   : null;
 const db = auth && typeof firebase.firestore === "function" ? firebase.firestore() : null;
 let unsubscribeSkills = null;
+let unsubscribeSwaps = [];
+let unsubscribeChat = null;
+let activeChat = null;
+let chatSending = false;
+let chatReady = false;
+let unsubscribeSchedule = null;
+let activeSchedule = null;
+let scheduleSlots = [];
+let scheduleReady = false;
 let authGeneration = 0;
 let listingsStatus = "signed-out";
+let swapsStatus = "signed-out";
 let authMode = "signin";
 
 function readStorage(key, fallback) {
@@ -160,17 +171,22 @@ function skillCard(item) {
 }
 
 function swapRow(swap) {
-  const item = skills.find(skill => skill.id === swap.skillId);
-  if (!item) return "";
+  const incoming = swap.recipientId === auth?.currentUser?.uid;
+  const otherName = incoming ? swap.senderName : swap.recipientName;
+  const date = swap.createdAt?.toDate();
+  const dateText = date ? ` · ${escapeHtml(date.toLocaleDateString(undefined, { month: "short", day: "numeric" }))}` : "";
   return `
     <article class="swap-row">
-      <span class="avatar card-avatar" style="background:#537864">${escapeHtml(item.initials)}</span>
+      <span class="avatar card-avatar" style="background:#537864">${escapeHtml(getInitials(otherName))}</span>
       <div class="swap-row-content">
-        <h3>${escapeHtml(item.skill)} with ${escapeHtml(item.name.split(" ")[0])}</h3>
-        <p>You offered <strong>${escapeHtml(swap.offer)}</strong> · Sent ${new Date(swap.createdAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</p>
+        <h3>${escapeHtml(swap.skillName)} with ${escapeHtml(otherName)}</h3>
+        <p>${incoming ? "Received" : "Sent"}${dateText} · ${incoming ? escapeHtml(otherName) : "You"} offered <strong>${escapeHtml(swap.offer)}</strong></p>
+        ${swap.message ? `<p class="swap-message">${escapeHtml(swap.message)}</p>` : ""}
       </div>
-      <span class="status-pill ${swap.status === "Confirmed" ? "accepted" : ""}">${swap.status}</span>
-      ${swap.status === "Pending" ? `<button class="outline-button confirm-button" data-confirm="${swap.id}">Mark confirmed</button>` : ""}
+      <span class="status-pill ${swap.status === "accepted" ? "accepted" : ""}">${escapeHtml(swap.status)}</span>
+      ${incoming && swap.status === "pending" ? `<div class="swap-actions"><button class="outline-button confirm-button" data-swap-response="${escapeHtml(swap.id)}" data-response="accepted">Accept</button><button class="outline-button confirm-button" data-swap-response="${escapeHtml(swap.id)}" data-response="declined">Decline</button></div>` : ""}
+      <button class="outline-button confirm-button swap-chat-button" data-open-chat="${escapeHtml(swap.id)}">Open chat</button>
+      ${swap.status === "accepted" ? `<button class="outline-button confirm-button" data-open-schedule="${escapeHtml(swap.id)}">Schedule</button>` : ""}
     </article>`;
 }
 
@@ -184,7 +200,7 @@ function render() {
   $("#add-skill-label").textContent = state.view === "wanted" ? "Request a skill" : "Offer a skill";
   $("#explore-header .section-kicker").textContent = isSwaps ? "YOUR EXCHANGES" : state.view === "saved" ? "YOUR SHORTLIST" : "FIND YOUR PEOPLE";
   $("#explore-header h2").childNodes[0].textContent = isSwaps
-    ? "My skill swaps "
+    ? "Your chats "
     : state.view === "saved"
       ? "Saved skills "
       : state.view === "wanted"
@@ -193,11 +209,20 @@ function render() {
 
   if (isSwaps) {
     grid.className = "swaps-list";
-    const visibleSwaps = state.swaps.filter(swap => skills.some(skill => skill.id === swap.skillId));
-    grid.innerHTML = visibleSwaps.length
-      ? [...visibleSwaps].reverse().map(swapRow).join("")
-      : `<div class="empty-state"><div class="empty-icon">↝</div><h3>Your first swap starts here</h3><p>Explore skills and propose an exchange with someone nearby.</p><button class="primary-button" id="explore-again">Explore skills</button></div>`;
-    $("#result-count").textContent = visibleSwaps.length ? `(${visibleSwaps.length})` : "";
+    const allSwaps = [...state.incomingSwaps, ...state.outgoingSwaps]
+      .sort((a, b) => (b.createdAt?.toMillis() || 0) - (a.createdAt?.toMillis() || 0));
+    if (swapsStatus === "signed-out") {
+      grid.innerHTML = `<div class="empty-state"><h3>Sign in to see swaps</h3><button class="primary-button" id="sign-in-swaps">Sign in</button></div>`;
+    } else if (swapsStatus === "loading") {
+      grid.innerHTML = `<div class="empty-state"><h3>Loading swaps...</h3></div>`;
+    } else if (swapsStatus === "error") {
+      grid.innerHTML = `<div class="empty-state"><h3>Could not load swaps</h3><p>Check your connection and Firestore rules, then reload the page.</p></div>`;
+    } else {
+      grid.innerHTML = allSwaps.length
+        ? allSwaps.map(swapRow).join("")
+        : `<div class="empty-state"><div class="empty-icon">↝</div><h3>Your first swap starts here</h3><p>Explore skills and propose an exchange with someone nearby.</p><button class="primary-button" id="explore-again">Explore skills</button></div>`;
+    }
+    $("#result-count").textContent = swapsStatus === "ready" && allSwaps.length ? `(${allSwaps.length})` : "";
     $("#empty-state").hidden = true;
   } else {
     const results = filteredSkills();
@@ -232,10 +257,17 @@ function render() {
   }
 
   contentSection.setAttribute("data-view", state.view);
-  $("#swap-count").textContent = state.swaps.filter(swap => skills.some(skill => skill.id === swap.skillId)).length;
+  $("#swap-count").textContent = state.incomingSwaps.filter(swap => swap.status === "pending").length;
   $$(".nav-link").forEach(button => button.classList.toggle("active", button.dataset.view === state.view));
   $$(".filter-chip").forEach(button => button.classList.toggle("active", button.dataset.category === state.category));
   bindRenderedActions();
+  if (activeSchedule) {
+    const updated = [...state.incomingSwaps, ...state.outgoingSwaps].find(item => item.id === activeSchedule.id);
+    if (updated) {
+      activeSchedule = updated;
+      renderSchedule();
+    }
+  }
 }
 
 function bindRenderedActions() {
@@ -265,16 +297,23 @@ function bindRenderedActions() {
       button.disabled = false;
     }
   }));
-  $$("[data-confirm]").forEach(button => button.addEventListener("click", () => {
-    const swap = state.swaps.find(item => item.id === button.dataset.confirm);
-    if (swap) {
-      swap.status = "Confirmed";
-      writeStorage("loop-swaps", state.swaps);
-      render();
-      showToast("Swap marked as confirmed");
+  $$("[data-swap-response]").forEach(button => button.addEventListener("click", async () => {
+    const swap = state.incomingSwaps.find(item => item.id === button.dataset.swapResponse && item.recipientId === auth?.currentUser?.uid);
+    if (!swap || swap.status !== "pending" || !db) return;
+    button.disabled = true;
+    try {
+      await db.collection("swaps").doc(swap.id).update({ status: button.dataset.response });
+      showToast(`Swap ${button.dataset.response}`);
+    } catch (error) {
+      console.error("Could not respond to swap:", error);
+      showToast("Could not update the swap. Please try again.");
+      button.disabled = false;
     }
   }));
+  $$("[data-open-chat]").forEach(button => button.addEventListener("click", () => openChat(button.dataset.openChat)));
+  $$("[data-open-schedule]").forEach(button => button.addEventListener("click", () => openSchedule(button.dataset.openSchedule)));
   $("#explore-again")?.addEventListener("click", () => setView("offered"));
+  $("#sign-in-swaps")?.addEventListener("click", openAuth);
 }
 
 function updateProfileUI() {
@@ -300,7 +339,7 @@ function openSwap(id) {
     return;
   }
   state.activeSkill = skills.find(item => item.id === id);
-  if (!state.activeSkill) return;
+  if (!state.activeSkill || state.activeSkill.ownerId === auth.currentUser.uid) return;
   const item = state.activeSkill;
   const exchange = item.wants
     ? item.type === "wanted"
@@ -315,6 +354,324 @@ function openSwap(id) {
   form.elements.message.value = "";
   $("#swap-dialog").showModal();
 }
+
+function openChat(id) {
+  const user = auth?.currentUser;
+  const swap = [...state.incomingSwaps, ...state.outgoingSwaps].find(item => item.id === id);
+  if (!user || !db || !swap || (swap.senderId !== user.uid && swap.recipientId !== user.uid)) {
+    showToast("Could not open this conversation. Please reload and try again.");
+    return;
+  }
+  activeChat = swap;
+  const otherName = swap.senderId === user.uid ? swap.recipientName : swap.senderName;
+  $("#chat-title").textContent = `Chat with ${otherName}`;
+  $("#chat-messages").replaceChildren();
+  $("#chat-status").textContent = "Loading messages...";
+  $("#chat-message").value = "";
+  $("#chat-form button").disabled = true;
+  $("#chat-dialog").showModal();
+  unsubscribeChat = db.collection("swaps").doc(id).collection("messages")
+    .orderBy("createdAt", "desc").limit(100).onSnapshot(snapshot => {
+      if (activeChat?.id !== id) return;
+      const container = $("#chat-messages");
+      container.replaceChildren();
+      for (const doc of [...snapshot.docs].reverse()) {
+        const message = doc.data();
+        const own = message.senderId === user.uid;
+        const bubble = document.createElement("div");
+        bubble.className = own ? "chat-message own" : "chat-message";
+        const sender = document.createElement("strong");
+        sender.textContent = own ? "You" : otherName;
+        bubble.append(sender, document.createTextNode(message.text));
+        container.append(bubble);
+      }
+      container.scrollTop = container.scrollHeight;
+      $("#chat-status").textContent = snapshot.empty ? "No messages yet. Say hello!" : "Showing the most recent 100 messages.";
+      chatReady = true;
+      $("#chat-form button").disabled = chatSending;
+    }, error => {
+      if (activeChat?.id !== id) return;
+      console.error("Could not load messages:", error);
+      $("#chat-status").textContent = "Could not load messages. Close the chat and try again.";
+      chatReady = false;
+      $("#chat-form button").disabled = true;
+    });
+}
+
+function formatAvailability(time) {
+  return time.toDate().toLocaleString(undefined, {
+    weekday: "short", year: "numeric", month: "short", day: "numeric",
+    hour: "numeric", minute: "2-digit"
+  });
+}
+
+function renderSchedule() {
+  const user = auth?.currentUser;
+  const swap = activeSchedule;
+  if (!user || !swap) return;
+  $("#schedule-selected").textContent = swap.scheduledAt
+    ? `Selected lesson time: ${formatAvailability(swap.scheduledAt)}`
+    : "No lesson time selected yet.";
+  $("#cancel-lesson").hidden = !swap.scheduledAt;
+  $("#calendar-actions").hidden = !swap.scheduledAt;
+  $("#meeting-type").value = swap.meetingType || "";
+  const list = $("#availability-list");
+  list.replaceChildren();
+  const otherId = swap.senderId === user.uid ? swap.recipientId : swap.senderId;
+  const own = scheduleSlots.filter(slot => slot.ownerId === user.uid);
+  const other = scheduleSlots.filter(slot => slot.ownerId === otherId);
+  const matches = own.filter(slot => other.some(item => item.key === slot.key && item.startsAt.toMillis() === slot.startsAt.toMillis()));
+  const groups = [
+    { title: "Matching times", slots: matches, action: "Select" },
+    { title: "Your availability", slots: own, action: "Remove" },
+    { title: "Their availability", slots: other }
+  ];
+  for (const group of groups) {
+    const section = document.createElement("section");
+    section.className = "availability-group";
+    const heading = document.createElement("h3");
+    heading.textContent = group.title;
+    section.append(heading);
+    if (!group.slots.length) {
+      const empty = document.createElement("p");
+      empty.className = "schedule-help";
+      empty.textContent = "None yet.";
+      section.append(empty);
+    }
+    for (const slot of [...group.slots].sort((a, b) => a.startsAt.toMillis() - b.startsAt.toMillis())) {
+      const row = document.createElement("div");
+      row.className = "availability-slot";
+      const text = document.createElement("span");
+      text.textContent = formatAvailability(slot.startsAt);
+      row.append(text);
+      if (group.action) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "outline-button";
+        button.textContent = group.action;
+        button.disabled = !scheduleReady;
+        button.addEventListener("click", async () => {
+          button.disabled = true;
+          try {
+            if (group.action === "Remove") {
+              const swapRef = db.collection("swaps").doc(swap.id);
+              const slotRef = swapRef.collection("availability").doc(slot.id);
+              await db.runTransaction(async transaction => {
+                const current = await transaction.get(swapRef);
+                if (!current.exists) throw new Error("The swap no longer exists.");
+                if (current.data().scheduleKey === slot.key) {
+                  transaction.update(swapRef, { scheduledAt: null, scheduleKey: null });
+                }
+                transaction.delete(slotRef);
+              });
+            } else {
+              await db.collection("swaps").doc(swap.id).update({ scheduledAt: slot.startsAt, scheduleKey: slot.key });
+              showToast("Lesson time selected");
+            }
+          } catch (error) {
+            console.error("Could not update availability:", error);
+            $("#availability-status").textContent = "Could not update the time. Check your connection and try again.";
+            button.disabled = false;
+          }
+        });
+        row.append(button);
+      }
+      section.append(row);
+    }
+    list.append(section);
+  }
+}
+
+function openSchedule(id) {
+  const user = auth?.currentUser;
+  const swap = [...state.incomingSwaps, ...state.outgoingSwaps].find(item => item.id === id);
+  if (!user || !db || !swap || swap.status !== "accepted" || (swap.senderId !== user.uid && swap.recipientId !== user.uid)) {
+    showToast("Could not open scheduling. Please reload and try again.");
+    return;
+  }
+  activeSchedule = swap;
+  scheduleSlots = [];
+  scheduleReady = false;
+  $("#availability-time").value = "";
+  $("#availability-status").textContent = "Loading availability...";
+  $("#availability-form button").disabled = true;
+  $("#meeting-type").disabled = true;
+  $("#schedule-timezone").textContent = `Times shown in your time zone: ${Intl.DateTimeFormat().resolvedOptions().timeZone || "local time"}.`;
+  renderSchedule();
+  $("#schedule-dialog").showModal();
+  unsubscribeSchedule = db.collection("swaps").doc(id).collection("availability").onSnapshot(snapshot => {
+    if (activeSchedule?.id !== id) return;
+    scheduleSlots = snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id }))
+      .filter(slot => slot.startsAt.toMillis() > Date.now());
+    scheduleReady = true;
+    $("#availability-status").textContent = "Add the same exact time as the other person to create a match.";
+    $("#availability-form button").disabled = false;
+    $("#meeting-type").disabled = false;
+    renderSchedule();
+  }, error => {
+    if (activeSchedule?.id !== id) return;
+    console.error("Could not load availability:", error);
+    scheduleReady = false;
+    $("#availability-status").textContent = "Could not load availability. Close scheduling and try again.";
+    $("#availability-form button").disabled = true;
+    $("#meeting-type").disabled = true;
+  });
+}
+
+$("#schedule-dialog").addEventListener("close", () => {
+  if (unsubscribeSchedule) unsubscribeSchedule();
+  unsubscribeSchedule = null;
+  activeSchedule = null;
+  scheduleSlots = [];
+  scheduleReady = false;
+});
+
+$("#add-to-calendar").addEventListener("click", () => {
+  const swap = activeSchedule;
+  if (!swap?.scheduledAt) {
+    showToast("Select a lesson time before adding it to your calendar.");
+    return;
+  }
+  try {
+    const formatDate = date => date.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
+    const start = swap.scheduledAt.toMillis();
+    const calendar = [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "PRODID:-//Loop//Skill Swap//EN",
+      "BEGIN:VEVENT",
+      `UID:${Date.now()}-${Math.random().toString(36).slice(2)}@loop.local`,
+      `DTSTAMP:${formatDate(new Date())}`,
+      `DTSTART:${formatDate(new Date(start))}`,
+      `DTEND:${formatDate(new Date(start + 60 * 60 * 1000))}`,
+      "SUMMARY:Loop skill swap lesson",
+      "END:VEVENT",
+      "END:VCALENDAR",
+      ""
+    ].join("\r\n");
+    const url = URL.createObjectURL(new Blob([calendar], { type: "text/calendar;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "loop-lesson.ics";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  } catch (error) {
+    console.error("Could not create calendar file:", error);
+    showToast("Could not create the calendar file. Please try again.");
+  }
+});
+
+$("#cancel-lesson").addEventListener("click", async event => {
+  const swap = activeSchedule;
+  if (!swap || !db || !scheduleReady) return;
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    await db.collection("swaps").doc(swap.id).update({ scheduledAt: null, scheduleKey: null });
+  } catch (error) {
+    console.error("Could not clear lesson time:", error);
+    $("#availability-status").textContent = "Could not clear the selected time. Please try again.";
+  } finally {
+    button.disabled = false;
+  }
+});
+
+$("#availability-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const user = auth?.currentUser;
+  const swap = activeSchedule;
+  const time = new Date($("#availability-time").value).getTime();
+  if (!user || !db || !swap || !scheduleReady || swap.status !== "accepted") {
+    showToast("Could not add availability. Reopen scheduling and try again.");
+    return;
+  }
+  if (!Number.isFinite(time) || time <= Date.now() || String(time).length !== 13) {
+    $("#availability-status").textContent = "Choose a future date and time.";
+    return;
+  }
+  const key = String(time);
+  if (scheduleSlots.some(slot => slot.ownerId === user.uid && slot.key === key)) {
+    $("#availability-status").textContent = "You already added that time.";
+    return;
+  }
+  const button = $("#availability-form button");
+  button.disabled = true;
+  try {
+    await db.collection("swaps").doc(swap.id).collection("availability").doc(`${user.uid}_${key}`).set({
+      ownerId: user.uid,
+      key,
+      startsAt: firebase.firestore.Timestamp.fromMillis(time),
+      createdAt: firebase.firestore.FieldValue.serverTimestamp()
+    });
+    if (activeSchedule?.id === swap.id) $("#availability-time").value = "";
+  } catch (error) {
+    console.error("Could not add availability:", error);
+    if (activeSchedule?.id === swap.id) $("#availability-status").textContent = "Could not add that time. Check your connection and try again.";
+  } finally {
+    if (activeSchedule?.id === swap.id) button.disabled = !scheduleReady;
+  }
+});
+
+$("#meeting-type").addEventListener("change", async event => {
+  const swap = activeSchedule;
+  const select = event.currentTarget;
+  if (!swap || !db || !scheduleReady || !select.value) return;
+  select.disabled = true;
+  try {
+    await db.collection("swaps").doc(swap.id).update({ meetingType: select.value });
+  } catch (error) {
+    console.error("Could not update meeting type:", error);
+    $("#availability-status").textContent = "Could not save the meeting type. Please try again.";
+    select.value = swap.meetingType || "";
+  } finally {
+    if (activeSchedule?.id === swap.id) select.disabled = !scheduleReady;
+  }
+});
+
+$("#chat-dialog").addEventListener("close", () => {
+  if (unsubscribeChat) unsubscribeChat();
+  unsubscribeChat = null;
+  activeChat = null;
+  chatSending = false;
+  chatReady = false;
+});
+
+$("#chat-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const user = auth?.currentUser;
+  const chat = activeChat;
+  const input = $("#chat-message");
+  const text = input.value.trim();
+  if (!user || !db || !chat || !chatReady || (chat.senderId !== user.uid && chat.recipientId !== user.uid)) {
+    showToast("Could not send this message. Please sign in and reopen the chat.");
+    return;
+  }
+  if (!text) {
+    input.setCustomValidity("Please enter a message.");
+    input.reportValidity();
+    input.setCustomValidity("");
+    return;
+  }
+  const button = $("#chat-form button");
+  chatSending = true;
+  button.disabled = true;
+  try {
+    await db.collection("swaps").doc(chat.id).collection("messages").add({
+      senderId: user.uid,
+      text,
+      createdAt: firebase.firestore.FieldValue.serverTimestamp()
+    });
+    if (activeChat?.id === chat.id && auth?.currentUser?.uid === user.uid) input.value = "";
+  } catch (error) {
+    console.error("Could not send message:", error);
+    if (activeChat?.id === chat.id) $("#chat-status").textContent = "Could not send your message. Please try again.";
+  } finally {
+    if (activeChat?.id === chat.id && auth?.currentUser?.uid === user.uid) {
+      chatSending = false;
+      button.disabled = !chatReady;
+    }
+  }
+});
 
 function authErrorMessage(error) {
   const messages = {
@@ -533,22 +890,47 @@ $("#signout-button").addEventListener("click", async () => {
   }
 });
 
-$("#swap-form").addEventListener("submit", event => {
+$("#swap-form").addEventListener("submit", async event => {
   event.preventDefault();
-  if (!state.activeSkill) return;
+  const user = auth?.currentUser;
+  const item = state.activeSkill;
+  if (!user || !item || item.ownerId === user.uid || !db) {
+    showToast("Sign in and select another person's skill to send a request.");
+    return;
+  }
   const data = new FormData(event.currentTarget);
-  state.swaps.push({
-    id: `swap-${Date.now()}`,
-    skillId: state.activeSkill.id,
-    offer: data.get("offer").trim(),
+  const offer = data.get("offer").trim();
+  if (!offer) {
+    event.currentTarget.elements.offer.setCustomValidity("Please enter a skill to offer.");
+    event.currentTarget.elements.offer.reportValidity();
+    event.currentTarget.elements.offer.setCustomValidity("");
+    return;
+  }
+  const request = {
+    senderId: user.uid,
+    senderName: (user.displayName || user.email?.split("@")[0] || "Loop member").slice(0, 200),
+    recipientId: item.ownerId,
+    recipientName: item.name,
+    skillId: item.id,
+    skillName: item.skill,
+    skillType: item.type,
+    offer,
     message: data.get("message").trim(),
-    status: "Pending",
-    createdAt: new Date().toISOString()
-  });
-  writeStorage("loop-swaps", state.swaps);
-  $("#swap-dialog").close();
-  render();
-  showToast(`Swap request sent to ${state.activeSkill.name.split(" ")[0]}`);
+    status: "pending",
+    createdAt: firebase.firestore.FieldValue.serverTimestamp()
+  };
+  const button = event.currentTarget.querySelector('button[type="submit"]');
+  button.disabled = true;
+  try {
+    await db.collection("swaps").add(request);
+    $("#swap-dialog").close();
+    showToast("Swap request sent");
+  } catch (error) {
+    console.error("Could not send swap request:", error);
+    showToast("Could not send the request. Check your connection and try again.");
+  } finally {
+    button.disabled = false;
+  }
 });
 
 $$("dialog:not(#tutorial-dialog) [data-close]").forEach(button => button.addEventListener("click", () => button.closest("dialog").close()));
@@ -568,8 +950,25 @@ if (auth) {
     const generation = ++authGeneration;
     if (unsubscribeSkills) unsubscribeSkills();
     unsubscribeSkills = null;
+    unsubscribeSwaps.forEach(unsubscribe => unsubscribe());
+    unsubscribeSwaps = [];
+    if ($("#chat-dialog").open) $("#chat-dialog").close();
+    if ($("#schedule-dialog").open) $("#schedule-dialog").close();
+    if (unsubscribeChat) unsubscribeChat();
+    unsubscribeChat = null;
+    activeChat = null;
+    chatSending = false;
+    chatReady = false;
+    if (unsubscribeSchedule) unsubscribeSchedule();
+    unsubscribeSchedule = null;
+    activeSchedule = null;
+    scheduleSlots = [];
+    scheduleReady = false;
     skills.length = 0;
+    state.incomingSwaps = [];
+    state.outgoingSwaps = [];
     listingsStatus = user ? (db ? "loading" : "error") : "signed-out";
+    swapsStatus = user ? (db ? "loading" : "error") : "signed-out";
     updateProfileUI();
     render();
     if (!user || !db) return;
@@ -585,6 +984,26 @@ if (auth) {
       listingsStatus = "error";
       render();
     });
+    const loaded = { incomingSwaps: false, outgoingSwaps: false };
+    let swapsFailed = false;
+    for (const [field, key] of [["recipientId", "incomingSwaps"], ["senderId", "outgoingSwaps"]]) {
+      const unsubscribe = db.collection("swaps").where(field, "==", user.uid).onSnapshot(snapshot => {
+        if (generation !== authGeneration || swapsFailed) return;
+        state[key] = snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id }));
+        loaded[key] = true;
+        if (loaded.incomingSwaps && loaded.outgoingSwaps) swapsStatus = "ready";
+        render();
+      }, error => {
+        if (generation !== authGeneration) return;
+        console.error("Could not load swaps:", error);
+        swapsFailed = true;
+        swapsStatus = "error";
+        state.incomingSwaps = [];
+        state.outgoingSwaps = [];
+        render();
+      });
+      unsubscribeSwaps.push(unsubscribe);
+    }
     migrateLocalSkills(user, generation);
   });
 }

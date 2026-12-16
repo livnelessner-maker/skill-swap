@@ -1,6 +1,6 @@
 # Loop — Local Skill Swap
 
-A skill exchange app using Firebase Authentication and Firestore. Signed-in users can share skill listings; saved skills, profile preferences, and demo swap requests stay in the browser's `localStorage`.
+A skill exchange app using Firebase Authentication and Firestore. Signed-in users can share skill listings and send swap requests; saved skills and profile preferences stay in the browser's `localStorage`.
 
 ## Run
 
@@ -31,7 +31,7 @@ Firebase web configuration is public client configuration, not an administrator 
 2. Open the database **Rules** tab, replace its contents with `firestore.rules`, and publish the rules. Do not use test-mode rules for production.
 3. Sign in on the browser and origin where older listings were created. Listings belonging to that Firebase account are copied to Firestore automatically; the original local data remains untouched. `file://`, `localhost`, and the hosted site have separate browser storage.
 
-Only signed-in users can read listings. Only the owner can create or delete their listing; updates are not supported. Saved skills and swap requests are still local to one browser. Swap requests are not sent to other users.
+Only signed-in users can read listings. Only the owner can create or delete their listing; updates are not supported. Swap requests, messages, and availability are visible only to the sender and recipient; only the recipient can accept or decline a request. For an accepted swap, both participants can add exact available times, select a match, and choose a phone call, Google Meet, Zoom, or an in-person meeting. Participants arrange the meeting and share details in chat; Loop does not create or host meetings. Times are displayed in each user's local time zone. Either participant can download the selected time as a one-hour calendar event and adjust the duration in their calendar. The downloaded event does not update automatically if the swap changes. Saved skills remain local to one browser. Requests from the earlier local-only demo were never sent and must be submitted again.
 
 ## Features
 
@@ -41,7 +41,8 @@ Only signed-in users can read listings. Only the owner can create or delete thei
 - Multiple offers and requests per account
 - Saved skills
 - Editable local profile
-- Swap request creation and confirmation
+- Swap requests with recipient acceptance or decline and private chat
+- Matching availability and meeting type selection for accepted swaps
 - Light and dark themes
 - Responsive mobile navigation
 

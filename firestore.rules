@@ -48,5 +48,108 @@ service cloud.firestore {
         && request.resource.data.migrated == true;
       allow update, delete: if false;
     }
+
+    match /swaps/{swapId} {
+      allow read: if signedIn()
+        && (resource.data.senderId == request.auth.uid || resource.data.recipientId == request.auth.uid);
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly([
+          'senderId', 'senderName', 'recipientId', 'recipientName', 'skillId',
+          'skillName', 'skillType', 'offer', 'message', 'status', 'createdAt'
+        ])
+        && request.resource.data.keys().hasAll([
+          'senderId', 'senderName', 'recipientId', 'recipientName', 'skillId',
+          'skillName', 'skillType', 'offer', 'message', 'status', 'createdAt'
+        ])
+        && request.resource.data.senderId == request.auth.uid
+        && request.resource.data.senderName is string
+        && request.resource.data.senderName.size() > 0
+        && request.resource.data.senderName.size() <= 200
+        && request.resource.data.recipientId is string
+        && request.resource.data.recipientId != request.auth.uid
+        && request.resource.data.recipientName is string
+        && request.resource.data.recipientName.size() <= 200
+        && request.resource.data.skillId is string
+        && exists(/databases/$(database)/documents/skills/$(request.resource.data.skillId))
+        && get(/databases/$(database)/documents/skills/$(request.resource.data.skillId)).data.ownerId == request.resource.data.recipientId
+        && get(/databases/$(database)/documents/skills/$(request.resource.data.skillId)).data.name == request.resource.data.recipientName
+        && get(/databases/$(database)/documents/skills/$(request.resource.data.skillId)).data.skill == request.resource.data.skillName
+        && get(/databases/$(database)/documents/skills/$(request.resource.data.skillId)).data.type == request.resource.data.skillType
+        && request.resource.data.offer is string
+        && request.resource.data.offer.size() > 0
+        && request.resource.data.offer.size() <= 60
+        && request.resource.data.message is string
+        && request.resource.data.message.size() <= 240
+        && request.resource.data.status == 'pending'
+        && request.resource.data.createdAt == request.time;
+      allow update: if signedIn() && (
+        (resource.data.recipientId == request.auth.uid
+          && resource.data.status == 'pending'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+          && request.resource.data.status in ['accepted', 'declined'])
+        || ((resource.data.senderId == request.auth.uid || resource.data.recipientId == request.auth.uid)
+          && resource.data.status == 'accepted'
+          && (
+            (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['meetingType'])
+              && request.resource.data.meetingType in ['phone', 'google-meet', 'zoom', 'in-person'])
+            || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['scheduledAt', 'scheduleKey'])
+              && (
+                (request.resource.data.scheduleKey == null && request.resource.data.scheduledAt == null)
+                || (request.resource.data.scheduleKey is string
+                  && request.resource.data.scheduleKey.matches('^[0-9]{13}$')
+                  && request.resource.data.scheduledAt is timestamp
+                  && request.resource.data.scheduledAt > request.time
+                  && exists(/databases/$(database)/documents/swaps/$(swapId)/availability/$(resource.data.senderId + '_' + request.resource.data.scheduleKey))
+                  && exists(/databases/$(database)/documents/swaps/$(swapId)/availability/$(resource.data.recipientId + '_' + request.resource.data.scheduleKey))
+                  && get(/databases/$(database)/documents/swaps/$(swapId)/availability/$(resource.data.senderId + '_' + request.resource.data.scheduleKey)).data.startsAt == request.resource.data.scheduledAt
+                  && get(/databases/$(database)/documents/swaps/$(swapId)/availability/$(resource.data.recipientId + '_' + request.resource.data.scheduleKey)).data.startsAt == request.resource.data.scheduledAt)
+              ))
+          ))
+      );
+      allow delete: if false;
+
+      match /availability/{slotId} {
+        function participant() {
+          return signedIn()
+            && (get(/databases/$(database)/documents/swaps/$(swapId)).data.senderId == request.auth.uid
+              || get(/databases/$(database)/documents/swaps/$(swapId)).data.recipientId == request.auth.uid);
+        }
+        allow read: if participant();
+        allow create: if participant()
+          && get(/databases/$(database)/documents/swaps/$(swapId)).data.status == 'accepted'
+          && request.resource.data.keys().hasOnly(['ownerId', 'key', 'startsAt', 'createdAt'])
+          && request.resource.data.keys().hasAll(['ownerId', 'key', 'startsAt', 'createdAt'])
+          && request.resource.data.ownerId == request.auth.uid
+          && request.resource.data.key is string
+          && request.resource.data.key.matches('^[0-9]{13}$')
+          && slotId == request.auth.uid + '_' + request.resource.data.key
+          && request.resource.data.startsAt is timestamp
+          && request.resource.data.startsAt > request.time
+          && request.resource.data.createdAt == request.time;
+        allow update: if false;
+        allow delete: if participant() && resource.data.ownerId == request.auth.uid
+          && (!('scheduleKey' in get(/databases/$(database)/documents/swaps/$(swapId)).data)
+            || get(/databases/$(database)/documents/swaps/$(swapId)).data.scheduleKey != resource.data.key
+            || getAfter(/databases/$(database)/documents/swaps/$(swapId)).data.scheduleKey == null);
+      }
+
+      match /messages/{messageId} {
+        function participant() {
+          return signedIn()
+            && (get(/databases/$(database)/documents/swaps/$(swapId)).data.senderId == request.auth.uid
+              || get(/databases/$(database)/documents/swaps/$(swapId)).data.recipientId == request.auth.uid);
+        }
+        allow read: if participant();
+        allow create: if participant()
+          && request.resource.data.keys().hasOnly(['senderId', 'text', 'createdAt'])
+          && request.resource.data.keys().hasAll(['senderId', 'text', 'createdAt'])
+          && request.resource.data.senderId == request.auth.uid
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0
+          && request.resource.data.text.size() <= 1000
+          && request.resource.data.createdAt == request.time;
+        allow update, delete: if false;
+      }
+    }
   }
 }
