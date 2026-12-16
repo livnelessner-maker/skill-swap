@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Trade what you know for what you want to learn. A local-first skill swap community.">
+  <title>Loop — Swap skills, grow together</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <a class="brand" href="#" aria-label="Loop home">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 32 32"><path d="M8 10a7 7 0 0 1 12-3l2 2M24 22a7 7 0 0 1-12 3l-2-2M22 5v6h-6M10 27v-6h6"/><path d="M5 16h4M23 16h4"/></svg>
+      </span>
+      <span>loop</span>
+    </a>
+    <nav class="main-nav" aria-label="Primary navigation">
+      <button class="nav-link active" data-view="offered">Offered</button>
+      <button class="nav-link" data-view="wanted">Wanted</button>
+      <button class="nav-link" data-view="swaps">My swaps <span class="nav-count" id="swap-count">0</span></button>
+      <button class="nav-link" data-view="saved">Saved</button>
+    </nav>
+    <div class="header-actions">
+      <button class="icon-button" id="theme-button" aria-label="Toggle dark mode" title="Toggle dark mode">
+        <svg viewBox="0 0 24 24"><path d="M12 3v2m0 14v2M3 12h2m14 0h2M5.6 5.6 7 7m10 10 1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/><circle cx="12" cy="12" r="4"/></svg>
+      </button>
+      <button class="profile-button" id="profile-button" aria-label="Sign in">
+        <span class="avatar avatar-small" id="header-avatar">AN</span>
+        <span id="header-name">Sign in</span>
+        <svg viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="hero-copy">
+        <div class="eyebrow"><span></span> A neighborhood of possibilities</div>
+        <h1>Trade what you know.<br><em>Learn what you love.</em></h1>
+        <p>Connect with people nearby, share your skills, and grow together. No money. Just good exchanges.</p>
+        <div class="hero-search">
+          <svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg>
+          <input id="search-input" type="search" placeholder="What would you like to learn?" aria-label="Search skills">
+          <kbd>⌘ K</kbd>
+        </div>
+        <div class="popular-searches">
+          <span>Popular:</span>
+          <button data-search="Photography">Photography</button>
+          <button data-search="Cooking">Cooking</button>
+          <button data-search="Spanish">Spanish</button>
+        </div>
+      </div>
+      <div class="hero-art" aria-hidden="true">
+        <span class="doodle doodle-spark">✦</span>
+        <span class="doodle doodle-loop">∞</span>
+        <div class="portrait portrait-main">
+          <div class="portrait-color"></div>
+          <span>J</span>
+        </div>
+        <div class="skill-float float-photo">
+          <div class="float-icon">⌁</div>
+          <div><small>TEACHING</small><strong>Photography</strong></div>
+        </div>
+        <div class="swap-badge">
+          <svg viewBox="0 0 40 40"><path d="M8 15h21l-6-6m9 16H11l6 6"/></svg>
+        </div>
+        <div class="skill-float float-code">
+          <div class="float-icon">&lt;/&gt;</div>
+          <div><small>LEARNING</small><strong>Web design</strong></div>
+        </div>
+        <div class="portrait portrait-small portrait-a"><span>M</span></div>
+        <div class="portrait portrait-small portrait-b"><span>S</span></div>
+        <svg class="path-line" viewBox="0 0 440 300"><path d="M35 180C75 90 110 290 170 240S240 55 315 100s80-10 105-65"/></svg>
+      </div>
+    </section>
+
+    <section class="content-section" aria-live="polite">
+      <div class="section-header" id="explore-header">
+        <div>
+          <span class="section-kicker">FIND YOUR PEOPLE</span>
+          <h2>Skills around you <span class="result-count" id="result-count"></span></h2>
+        </div>
+        <button class="outline-button" id="offer-button">
+          <span>＋</span> <span id="add-skill-label">Offer a skill</span>
+        </button>
+      </div>
+      <div class="filter-row" id="filter-row">
+        <div class="filters" id="filters">
+          <button class="filter-chip active" data-category="All">All skills</button>
+          <button class="filter-chip" data-category="Creative">Creative</button>
+          <button class="filter-chip" data-category="Technology">Technology</button>
+          <button class="filter-chip" data-category="Language">Language</button>
+          <button class="filter-chip" data-category="Wellness">Wellness</button>
+          <button class="filter-chip" data-category="Everyday">Everyday</button>
+        </div>
+        <select id="sort-select" aria-label="Sort skills">
+          <option value="recent">Newest first</option>
+          <option value="alphabetical">A–Z</option>
+        </select>
+      </div>
+
+      <div id="cards-grid" class="cards-grid"></div>
+      <div id="empty-state" class="empty-state" hidden>
+        <div class="empty-icon">⌕</div>
+        <h3>No matches yet</h3>
+        <p>Try another skill or explore a different category.</p>
+        <button class="primary-button" id="clear-search">Clear filters</button>
+      </div>
+    </section>
+
+    <section class="how-it-works">
+      <div>
+        <span class="section-kicker">SIMPLE BY DESIGN</span>
+        <h2>Good things happen<br>when skills meet.</h2>
+      </div>
+      <ol>
+        <li><span>01</span><div><strong>Share your thing</strong><p>Tell the community what you know and what you're curious about.</p></div></li>
+        <li><span>02</span><div><strong>Find your match</strong><p>Discover nearby people whose skills complement your own.</p></div></li>
+        <li><span>03</span><div><strong>Swap & grow</strong><p>Trade an hour of your time for an hour of something new.</p></div></li>
+      </ol>
+    </section>
+  </main>
+
+  <footer>
+    <a class="brand footer-brand" href="#"><span class="brand-mark">↝</span><span>loop</span></a>
+    <p>Small exchanges. Big possibilities.</p>
+    <button class="tutorial-open" id="tutorial-open" type="button" aria-label="How to use Loop">How to use Loop</button>
+    <span class="local-note"><span></span> Your data stays on this device</span>
+  </footer>
+
+  <dialog id="tutorial-dialog" class="modal tutorial-modal" aria-labelledby="tutorial-title" aria-describedby="tutorial-progress">
+    <div class="tutorial-content">
+      <div class="modal-top">
+        <div>
+          <span class="section-kicker">WELCOME TO LOOP</span>
+          <h2 id="tutorial-title">How Loop works</h2>
+        </div>
+        <button class="close-button" type="button" data-close aria-label="Close tutorial">×</button>
+      </div>
+      <p class="tutorial-progress" id="tutorial-progress" aria-live="polite"></p>
+      <div class="tutorial-step">
+        <span class="tutorial-number">01</span>
+        <h3>Sign in to get started</h3>
+        <p>Use the profile button to sign in or create an account with email and password, or continue with Google. You can browse without signing in.</p>
+      </div>
+      <div class="tutorial-step" hidden>
+        <span class="tutorial-number">02</span>
+        <h3>Offer or request a skill</h3>
+        <p>Choose <strong>Offered</strong> and select <strong>Offer a skill</strong> to share what you can teach. Choose <strong>Wanted</strong> and select <strong>Request a skill</strong> for something you want to learn. Each submission creates one card.</p>
+      </div>
+      <div class="tutorial-step" hidden>
+        <span class="tutorial-number">03</span>
+        <h3>Explore and save</h3>
+        <p>Use search or the category filters to find skills in either tab. Select the bookmark on a card to keep it in <strong>Saved</strong>. You can add multiple offers and requests.</p>
+      </div>
+      <div class="tutorial-step" hidden>
+        <span class="tutorial-number">04</span>
+        <h3>Try a swap</h3>
+        <p>On someone else's card, choose <strong>Propose a swap</strong> or <strong>Offer to teach</strong>. You can view the request under <strong>My swaps</strong>.</p>
+        <p class="tutorial-notice"><strong>Local demo:</strong> Listings and swap requests stay in this browser. They are not shared with other users or sent to real people.</p>
+      </div>
+      <div class="tutorial-actions">
+        <button class="outline-button" id="tutorial-back" type="button" hidden>Back</button>
+        <button class="tutorial-skip" id="tutorial-skip" type="button">Skip tutorial</button>
+        <button class="primary-button" id="tutorial-next" type="button">Next</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="profile-dialog" class="modal">
+    <div class="account-panel">
+      <div class="modal-top">
+        <div><span class="section-kicker">YOUR ACCOUNT</span><h2>Your profile</h2></div>
+        <button class="close-button" type="button" data-close aria-label="Close">×</button>
+      </div>
+      <div class="account-summary">
+        <span class="avatar avatar-small" id="account-avatar">AN</span>
+        <div><strong id="account-name">Your account</strong><span id="account-email">Signed in with Firebase</span></div>
+      </div>
+      <button class="auth-switch" id="signout-button" type="button">Sign out</button>
+    </div>
+  </dialog>
+
+  <dialog id="offer-dialog" class="modal">
+    <form id="offer-form">
+      <div class="modal-top">
+        <div><span class="section-kicker">OFFER A SKILL</span><h2>Share what you know</h2></div>
+        <button class="close-button" type="button" data-close aria-label="Close">×</button>
+      </div>
+      <label>City / Kibbutz<input name="location" required maxlength="40" placeholder="Tel Aviv or Kibbutz Yagur"></label>
+      <label>Skill you can teach<input name="skill" required maxlength="40" placeholder="e.g. Home gardening"></label>
+      <label>Category<select name="category" required>
+        <option value="Creative">Creative</option>
+        <option value="Technology">Technology</option>
+        <option value="Language">Language</option>
+        <option value="Wellness">Wellness</option>
+        <option value="Everyday">Everyday</option>
+      </select></label>
+      <label>Describe your skill<textarea name="description" rows="3" required maxlength="180" placeholder="What will someone learn from you?"></textarea></label>
+      <button class="primary-button full-button" type="submit">Publish offer</button>
+      <p class="form-note">Stored only in this browser. You can add more offers later.</p>
+    </form>
+  </dialog>
+
+  <dialog id="wanted-dialog" class="modal">
+    <form id="wanted-form">
+      <div class="modal-top">
+        <div><span class="section-kicker">REQUEST A SKILL</span><h2>What would you like to learn?</h2></div>
+        <button class="close-button" type="button" data-close aria-label="Close">×</button>
+      </div>
+      <label>City / Kibbutz<input name="location" required maxlength="40" placeholder="Tel Aviv or Kibbutz Yagur"></label>
+      <label>Skill you want to learn<input name="skill" required maxlength="40" placeholder="e.g. Conversational French"></label>
+      <label>Category<select name="category" required>
+        <option value="Creative">Creative</option>
+        <option value="Technology">Technology</option>
+        <option value="Language">Language</option>
+        <option value="Wellness">Wellness</option>
+        <option value="Everyday">Everyday</option>
+      </select></label>
+      <label>Describe what you want to learn<textarea name="description" rows="3" required maxlength="180" placeholder="What would you like help with?"></textarea></label>
+      <button class="primary-button full-button" type="submit">Publish request</button>
+      <p class="form-note">Stored only in this browser. You can add more requests later.</p>
+    </form>
+  </dialog>
+
+  <dialog id="auth-dialog" class="modal auth-modal">
+    <form id="auth-form" method="dialog">
+      <div class="modal-top">
+        <div><span class="section-kicker">WELCOME TO LOOP</span><h2>Join the exchange</h2></div>
+        <button class="close-button" type="button" data-close aria-label="Close">×</button>
+      </div>
+      <div class="setup-notice" id="firebase-setup-notice" hidden>
+        <strong>Firebase setup is needed</strong>
+        <p>Add your Firebase web app values to <code>firebase-config.js</code>, then enable Email/Password and Google authentication.</p>
+      </div>
+      <button class="google-button" id="google-signin" type="button">
+        <span>G</span> Continue with Google
+      </button>
+      <div class="auth-divider"><span>or use email</span></div>
+      <label>Email<input name="email" type="email" required autocomplete="email" placeholder="you@example.com"></label>
+      <label>Password<input name="password" type="password" required minlength="6" autocomplete="current-password" placeholder="At least 6 characters"></label>
+      <p class="auth-error" id="auth-error" role="alert" hidden></p>
+      <button class="primary-button full-button" id="email-submit" type="submit">Sign in</button>
+      <button class="auth-switch" id="auth-switch" type="button">New here? Create an account</button>
+      <p class="form-note">Secure authentication by Firebase. Your skill profile stays in this browser.</p>
+    </form>
+  </dialog>
+
+  <dialog id="swap-dialog" class="modal">
+    <form id="swap-form" method="dialog">
+      <div class="modal-top">
+        <div><span class="section-kicker">START A SWAP</span><h2 id="swap-title">Propose a skill swap</h2></div>
+        <button class="close-button" type="button" data-close aria-label="Close">×</button>
+      </div>
+      <div class="swap-summary" id="swap-summary"></div>
+      <label>Your offer<input name="offer" required maxlength="60" placeholder="What will you share?"></label>
+      <label>A note<textarea name="message" rows="3" maxlength="240" placeholder="Introduce yourself and suggest a time…"></textarea></label>
+      <button class="primary-button full-button" type="submit">Send swap request</button>
+      <p class="form-note">This demo keeps requests locally on this device.</p>
+    </form>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="tutorial.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+  <script src="firebase-config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
