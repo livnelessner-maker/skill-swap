@@ -26,6 +26,15 @@ const auth = firebaseReady
   : null;
 const db = auth && typeof firebase.firestore === "function" ? firebase.firestore() : null;
 let unsubscribeSkills = null;
+let unsubscribeLegacySkills = null;
+let unsubscribeName = null;
+let privateName = null;
+let nameReady = false;
+let legacySkills = [];
+let localLegacySkills = [];
+let editingLegacy = null;
+let acceptedNames = new Map();
+let nameListeners = new Map();
 let unsubscribeSwaps = [];
 let unsubscribeChat = null;
 let activeChat = null;
@@ -63,7 +72,7 @@ function writeStorage(key, value) {
   localStorage.setItem(key, JSON.stringify(value));
 }
 
-async function migrateLocalSkills(user, generation) {
+async function loadLocalLegacySkills(user, generation) {
   let localSkills;
   try {
     localSkills = JSON.parse(localStorage.getItem("loop-user-skills") || "[]");
@@ -74,39 +83,18 @@ async function migrateLocalSkills(user, generation) {
     return;
   }
   try {
-    for (const item of localSkills.filter(skill => skill.ownerId === user.uid)) {
+    const remaining = [];
+    for (const item of localSkills.filter(skill => skill.ownerId === user.uid && skill.id)) {
+      const marker = await db.collection("users").doc(user.uid).collection("migratedSkills").doc(item.id).get();
       if (generation !== authGeneration) return;
-      const listing = {
-        id: item.id,
-        type: item.type || "offered",
-        listingId: item.listingId || item.id,
-        ownerId: user.uid,
-        name: item.name,
-        initials: item.initials,
-        avatar: "#537864",
-        location: item.location || item.neighborhood,
-        skill: item.skill,
-        category: item.category,
-        description: item.description,
-        createdAt: item.createdAt || new Date().toISOString()
-      };
-      if (item.wants) listing.wants = item.wants;
-      const ref = db.collection("skills").doc(listing.id);
-      const marker = db.collection("users").doc(user.uid).collection("migratedSkills").doc(listing.id);
-      await db.runTransaction(async transaction => {
-        const [previous, existing] = await Promise.all([transaction.get(marker), transaction.get(ref)]);
-        if (previous.exists) return;
-        if (existing.exists && existing.data().ownerId !== user.uid) {
-          throw new Error("A listing with this ID belongs to another user.");
-        }
-        if (!existing.exists) transaction.set(ref, listing);
-        transaction.set(marker, { migrated: true });
-      });
+      if (!marker.exists) remaining.push({ ...item, type: item.type || "offered", source: "local" });
     }
+    localLegacySkills = remaining;
+    renderLegacySkills();
   } catch (error) {
-    console.error("Could not migrate local listings:", error);
+    console.error("Could not load older local listings:", error);
     if (generation === authGeneration) {
-      showToast("Could not sync older listings. Check Firestore setup and reload; local data is safe.");
+      $("#legacy-status").textContent = "Could not check older local listings. Your browser data is safe; please reload.";
     }
   }
 }
@@ -150,13 +138,14 @@ function skillCard(item) {
   const saved = state.saved.has(item.id);
   const isOwned = item.ownerId === auth?.currentUser?.uid;
   const isWanted = item.type === "wanted";
+  const visibleName = acceptedNames.get(item.ownerId) || item.name;
   return `
     <article class="skill-card">
       <div class="card-top">
         <div class="card-person">
           <span class="avatar card-avatar" style="background:#537864">${escapeHtml(item.initials)}</span>
           <div>
-            <div class="person-name">${escapeHtml(item.name)}</div>
+            <div class="person-name">${escapeHtml(visibleName)}</div>
             <div class="person-meta">${escapeHtml(item.location || item.neighborhood)}</div>
           </div>
         </div>
@@ -182,7 +171,8 @@ function skillCard(item) {
 
 function swapRow(swap) {
   const incoming = swap.recipientId === auth?.currentUser?.uid;
-  const otherName = incoming ? swap.senderName : swap.recipientName;
+  const otherId = incoming ? swap.senderId : swap.recipientId;
+  const otherName = swap.status === "accepted" && acceptedNames.get(otherId) || (incoming ? swap.senderName : swap.recipientName);
   const date = swap.createdAt?.toDate();
   const dateText = date ? ` · ${escapeHtml(date.toLocaleDateString(undefined, { month: "short", day: "numeric" }))}` : "";
   return `
@@ -299,7 +289,7 @@ function bindRenderedActions() {
     if (index === -1 || !db) return;
     button.disabled = true;
     try {
-      await db.collection("skills").doc(button.dataset.removeSkill).delete();
+      await db.collection("publicSkills").doc(button.dataset.removeSkill).delete();
       showToast("Listing removed");
     } catch (error) {
       console.error("Could not remove listing:", error);
@@ -310,6 +300,10 @@ function bindRenderedActions() {
   $$("[data-swap-response]").forEach(button => button.addEventListener("click", async () => {
     const swap = state.incomingSwaps.find(item => item.id === button.dataset.swapResponse && item.recipientId === auth?.currentUser?.uid);
     if (!swap || swap.status !== "pending" || !db) return;
+    if (button.dataset.response === "accepted" && !privateName) {
+      showToast("Add your first and last name in your profile before accepting.");
+      return;
+    }
     button.disabled = true;
     try {
       await db.collection("swaps").doc(swap.id).update({ status: button.dataset.response });
@@ -337,6 +331,111 @@ function updateProfileUI() {
   $("#account-email").textContent = user?.email || "Signed in with Firebase";
 }
 
+function renderLegacySkills() {
+  const list = $("#legacy-list");
+  list.replaceChildren();
+  const items = [...legacySkills, ...localLegacySkills.filter(item => !legacySkills.some(old => old.id === item.id))];
+  if (!items.length) {
+    const text = document.createElement("p");
+    text.className = "schedule-help";
+    text.textContent = "No older listings to update.";
+    list.append(text);
+  }
+  for (const item of items) {
+    const row = document.createElement("div");
+    row.className = "availability-slot";
+    const text = document.createElement("span");
+    text.textContent = `${item.skill} (${item.type === "wanted" ? "wanted" : "offered"})`;
+    const button = document.createElement("button");
+    button.className = "outline-button";
+    button.type = "button";
+    button.textContent = "Update";
+    button.addEventListener("click", () => {
+      if (!privateName) {
+        $("#legacy-status").textContent = "Save your first and last name before updating a listing.";
+        return;
+      }
+      editingLegacy = item;
+      const form = item.type === "wanted" ? $("#wanted-form") : $("#offer-form");
+      form.reset();
+      form.elements.skill.value = item.skill;
+      form.elements.description.value = item.description;
+      form.elements.category.value = item.category;
+      updateLocationFields(form);
+      $("#profile-dialog").close();
+      form.closest("dialog").showModal();
+    });
+    row.append(text, button);
+    list.append(row);
+  }
+}
+
+$("#name-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const user = auth?.currentUser;
+  if (!user || !db || !nameReady) {
+    $("#name-status").textContent = "Wait for your profile to load and try again.";
+    return;
+  }
+  const firstName = event.currentTarget.elements.firstName.value.trim();
+  const lastName = event.currentTarget.elements.lastName.value.trim();
+  if (!firstName || !lastName) {
+    $("#name-status").textContent = "Enter both your first and last name.";
+    return;
+  }
+  const button = $("#name-form button");
+  button.disabled = true;
+  try {
+    await db.collection("users").doc(user.uid).collection("settings").doc("name").set({ firstName, lastName });
+    $("#name-status").textContent = "Name saved.";
+  } catch (error) {
+    console.error("Could not save name:", error);
+    $("#name-status").textContent = "Could not save your name. Please try again.";
+  } finally {
+    button.disabled = !nameReady;
+  }
+});
+
+function watchAcceptedNames() {
+  const user = auth?.currentUser;
+  if (!user || !db) return;
+  for (const swap of [...state.incomingSwaps, ...state.outgoingSwaps]) {
+    if (swap.status !== "accepted") continue;
+    const otherId = swap.senderId === user.uid ? swap.recipientId : swap.senderId;
+    if (nameListeners.has(otherId)) continue;
+    const generation = authGeneration;
+    const record = { unsubscribe: null };
+    nameListeners.set(otherId, record);
+    db.collection("users").doc(otherId).collection("recurringAccess").doc(user.uid).set({ swapId: swap.id })
+      .then(() => {
+        if (generation !== authGeneration || nameListeners.get(otherId) !== record) return;
+        record.unsubscribe = db.collection("users").doc(otherId).collection("settings").doc("name").onSnapshot(snapshot => {
+          if (generation !== authGeneration) return;
+          if (snapshot.exists) {
+            const name = snapshot.data();
+            acceptedNames.set(otherId, `${name.firstName} ${name.lastName}`);
+          } else {
+            acceptedNames.delete(otherId);
+          }
+          if (activeChat && activeChat.status === "accepted"
+            && (activeChat.senderId === otherId || activeChat.recipientId === otherId)) {
+            $("#chat-title").textContent = `Chat with ${acceptedNames.get(otherId) || (activeChat.senderId === otherId ? activeChat.senderName : activeChat.recipientName)}`;
+          }
+          render();
+        }, error => {
+          console.error("Could not load accepted participant's name:", error);
+          showToast("Could not load the other person's full name.");
+        });
+      })
+      .catch(error => {
+        if (generation !== authGeneration) return;
+        console.error("Could not access accepted participant's name:", error);
+        nameListeners.delete(otherId);
+        showToast("Could not load the other person's full name.");
+      });
+  }
+}
+
 function setView(view) {
   state.view = view;
   render();
@@ -346,6 +445,10 @@ function setView(view) {
 function openSwap(id) {
   if (!auth?.currentUser) {
     openAuth();
+    return;
+  }
+  if (!privateName) {
+    showToast("Add your first and last name in your profile before sending a request.");
     return;
   }
   state.activeSkill = skills.find(item => item.id === id);
@@ -373,7 +476,8 @@ function openChat(id) {
     return;
   }
   activeChat = swap;
-  const otherName = swap.senderId === user.uid ? swap.recipientName : swap.senderName;
+  const otherId = swap.senderId === user.uid ? swap.recipientId : swap.senderId;
+  const otherName = swap.status === "accepted" && acceptedNames.get(otherId) || (swap.senderId === user.uid ? swap.recipientName : swap.senderName);
   $("#chat-title").textContent = `Chat with ${otherName}`;
   $("#chat-messages").replaceChildren();
   $("#chat-status").textContent = "Loading messages...";
@@ -1205,12 +1309,48 @@ $("#offer-button").addEventListener("click", () => {
     return;
   }
   const type = state.view === "wanted" ? "wanted" : "offered";
+  if (!privateName) {
+    showToast("Add your first and last name in your profile before posting.");
+    return;
+  }
+  editingLegacy = null;
   const form = type === "wanted" ? $("#wanted-form") : $("#offer-form");
   form.reset();
-  form.elements.location.value = state.profile?.location || "";
   form.elements.category.value = state.profile?.category || "Creative";
+  updateLocationFields(form);
   form.closest("dialog").showModal();
 });
+
+function updateLocationFields(form) {
+  const online = form.elements.locationType.value === "online";
+  const fields = $(".location-fields", form);
+  const country = form.elements.country;
+  const city = form.elements.city;
+  fields.hidden = online;
+  country.required = !online;
+  country.disabled = online;
+  city.required = !online;
+  city.disabled = online || !country.value;
+}
+
+for (const form of [$("#offer-form"), $("#wanted-form")]) {
+  const country = form.elements.country;
+  const city = form.elements.city;
+  for (const [code, data] of Object.entries(window.LOOP_LOCATIONS).sort((a, b) => a[1].name.localeCompare(b[1].name))) {
+    country.add(new Option(data.name, code));
+  }
+  country.addEventListener("change", () => {
+    city.replaceChildren(new Option("Select a city / kibbutz", ""));
+    const data = window.LOOP_LOCATIONS[country.value];
+    if (data) {
+      const options = document.createDocumentFragment();
+      for (const name of data.cities) options.append(new Option(name, name));
+      city.append(options);
+    }
+    updateLocationFields(form);
+  });
+  form.elements.locationType.addEventListener("change", () => updateLocationFields(form));
+}
 
 async function publishSkill(event) {
   event.preventDefault();
@@ -1226,8 +1366,12 @@ async function publishSkill(event) {
     showToast("Firestore could not load. Check your connection and try again.");
     return;
   }
+  if (!privateName) {
+    showToast("Add your first and last name in your profile before posting.");
+    return;
+  }
   const values = Object.fromEntries(new FormData(form));
-  for (const name of ["location", "skill", "description"]) {
+  for (const name of ["skill", "description"]) {
     if (!values[name].trim()) {
       form.elements[name].setCustomValidity("Please enter a value.");
       form.elements[name].reportValidity();
@@ -1235,27 +1379,64 @@ async function publishSkill(event) {
       return;
     }
   }
+  let location = "Online only";
+  if (values.locationType !== "online") {
+    const country = window.LOOP_LOCATIONS[values.country];
+    if (!country || !country.cities.includes(values.city)) {
+      showToast("Select a country and a city from the lists.");
+      return;
+    }
+    location = `${values.city}, ${country.name}`;
+    if (location.length > 200) {
+      showToast("The selected location is too long. Please choose another.");
+      return;
+    }
+  }
   const type = form.id === "wanted-form" ? "wanted" : "offered";
-  const displayName = user.displayName || user.email?.split("@")[0] || "Loop member";
-  const listingId = `listing-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const previous = editingLegacy;
+  const displayName = privateName.firstName;
+  const listingId = previous?.listingId || `listing-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const listing = {
-    id: `${listingId}-${type}`,
+    id: previous?.id || `${listingId}-${type}`,
     type,
     listingId,
     ownerId: user.uid,
     name: displayName,
-    initials: getInitials(displayName),
+    initials: Array.from(displayName)[0].toUpperCase(),
     avatar: "#537864",
-    location: values.location.trim(),
+    location,
     skill: values.skill.trim(),
     category: values.category,
     description: values.description.trim(),
-    createdAt: new Date().toISOString()
+    createdAt: previous?.createdAt || new Date().toISOString()
   };
+  if (previous?.wants) listing.wants = previous.wants;
   const submitButton = form.querySelector('button[type="submit"]');
   submitButton.disabled = true;
   try {
-    await db.collection("skills").doc(listing.id).set(listing);
+    if (previous) {
+      const oldRef = db.collection("skills").doc(previous.id);
+      const newRef = db.collection("publicSkills").doc(previous.id);
+      const marker = db.collection("users").doc(user.uid).collection("migratedSkills").doc(previous.id);
+      await db.runTransaction(async transaction => {
+        const [oldListing, newListing, oldMarker] = await Promise.all([
+          transaction.get(oldRef), transaction.get(newRef), transaction.get(marker)
+        ]);
+        if (previous.source === "local") {
+          if (oldMarker.exists || oldListing.exists) throw new Error("This listing has changed; reload your profile.");
+        } else if (!oldListing.exists || oldListing.data().ownerId !== user.uid) {
+          throw new Error("The older listing is no longer available.");
+        }
+        if (newListing.exists) throw new Error("A listing with this ID already exists.");
+        transaction.set(newRef, listing);
+        if (oldListing.exists) transaction.delete(oldRef);
+        if (!oldMarker.exists) transaction.set(marker, { migrated: true });
+      });
+      localLegacySkills = localLegacySkills.filter(item => item.id !== previous.id);
+      renderLegacySkills();
+    } else {
+      await db.collection("publicSkills").doc(listing.id).set(listing);
+    }
   } catch (error) {
     console.error("Could not publish listing:", error);
     showToast("Could not publish your skill. Check your connection and Firestore setup.");
@@ -1272,6 +1453,7 @@ async function publishSkill(event) {
     profileSaved = false;
   }
   state.view = type;
+  editingLegacy = null;
   state.category = "All";
   state.query = "";
   $("#search-input").value = "";
@@ -1347,8 +1529,8 @@ $("#swap-form").addEventListener("submit", async event => {
   event.preventDefault();
   const user = auth?.currentUser;
   const item = state.activeSkill;
-  if (!user || !item || item.ownerId === user.uid || !db) {
-    showToast("Sign in and select another person's skill to send a request.");
+  if (!user || !item || item.ownerId === user.uid || !db || !privateName) {
+    showToast("Save your name in your profile and select another person's skill.");
     return;
   }
   const data = new FormData(event.currentTarget);
@@ -1361,7 +1543,7 @@ $("#swap-form").addEventListener("submit", async event => {
   }
   const request = {
     senderId: user.uid,
-    senderName: (user.displayName || user.email?.split("@")[0] || "Loop member").slice(0, 200),
+    senderName: privateName?.firstName,
     recipientId: item.ownerId,
     recipientName: item.name,
     skillId: item.id,
@@ -1401,6 +1583,23 @@ $("#theme-button").addEventListener("click", () => {
 if (auth) {
   auth.onAuthStateChanged(user => {
     const generation = ++authGeneration;
+    if (unsubscribeName) unsubscribeName();
+    unsubscribeName = null;
+    if (unsubscribeLegacySkills) unsubscribeLegacySkills();
+    unsubscribeLegacySkills = null;
+    for (const record of nameListeners.values()) if (record.unsubscribe) record.unsubscribe();
+    nameListeners = new Map();
+    acceptedNames = new Map();
+    privateName = null;
+    nameReady = false;
+    legacySkills = [];
+    localLegacySkills = [];
+    editingLegacy = null;
+    $("#name-form").reset();
+    $("#name-form button").disabled = true;
+    $("#name-status").textContent = user ? "Loading your name..." : "Sign in to manage your name.";
+    $("#legacy-status").textContent = user ? "Loading older listings..." : "";
+    renderLegacySkills();
     if (unsubscribeRecurring) unsubscribeRecurring();
     unsubscribeRecurring = null;
     recurringEntries = [];
@@ -1438,6 +1637,33 @@ if (auth) {
     updateProfileUI();
     render();
     if (!user || !db) return;
+    loadLocalLegacySkills(user, generation);
+    unsubscribeName = db.collection("users").doc(user.uid).collection("settings").doc("name").onSnapshot(snapshot => {
+      if (generation !== authGeneration) return;
+      privateName = snapshot.exists ? snapshot.data() : null;
+      nameReady = true;
+      $("#name-form button").disabled = false;
+      $("#name-form").elements.firstName.value = privateName?.firstName || "";
+      $("#name-form").elements.lastName.value = privateName?.lastName || "";
+      $("#name-status").textContent = privateName ? "" : "Save your name to post or accept swaps.";
+    }, error => {
+      if (generation !== authGeneration) return;
+      console.error("Could not load your name:", error);
+      privateName = null;
+      nameReady = false;
+      $("#name-form button").disabled = true;
+      $("#name-status").textContent = "Could not load your name. Please reload.";
+    });
+    unsubscribeLegacySkills = db.collection("skills").where("ownerId", "==", user.uid).onSnapshot(snapshot => {
+      if (generation !== authGeneration) return;
+      legacySkills = snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id }));
+      $("#legacy-status").textContent = "";
+      renderLegacySkills();
+    }, error => {
+      if (generation !== authGeneration) return;
+      console.error("Could not load older listings:", error);
+      $("#legacy-status").textContent = "Could not load older listings. Please reload.";
+    });
     unsubscribeRecurring = recurringRef(user.uid).onSnapshot(snapshot => {
       if (generation !== authGeneration) return;
       try {
@@ -1457,7 +1683,7 @@ if (auth) {
       $("#recurring-status").textContent = "Could not load repeating times. Please reload.";
       renderRecurringSettings();
     });
-    unsubscribeSkills = db.collection("skills").onSnapshot(snapshot => {
+    unsubscribeSkills = db.collection("publicSkills").onSnapshot(snapshot => {
       if (generation !== authGeneration) return;
       skills.splice(0, skills.length, ...snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id })));
       listingsStatus = "ready";
@@ -1477,6 +1703,7 @@ if (auth) {
         state[key] = snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id }));
         loaded[key] = true;
         if (loaded.incomingSwaps && loaded.outgoingSwaps) swapsStatus = "ready";
+        watchAcceptedNames();
         render();
       }, error => {
         if (generation !== authGeneration) return;
@@ -1489,7 +1716,6 @@ if (auth) {
       });
       unsubscribeSwaps.push(unsubscribe);
     }
-    migrateLocalSkills(user, generation);
   });
 }
 

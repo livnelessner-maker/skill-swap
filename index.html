@@ -6,7 +6,7 @@
   <meta name="description" content="Trade what you know for what you want to learn. A local-first skill swap community.">
   <meta name="google-site-verification" content="rjCVSSvxe_A1cxR9zRNBpQcy4XEy9KQCtvBiYPrn714">
   <title>Loop — Swap skills, grow together</title>
-  <link rel="stylesheet" href="styles.css?v=20261216-recurring">
+  <link rel="stylesheet" href="styles.css?v=20261216-privacy">
 </head>
 <body>
   <header class="site-header">
@@ -143,7 +143,7 @@
       <div class="tutorial-step">
         <span class="tutorial-number">01</span>
         <h3>Sign in to get started</h3>
-        <p>Use the profile button to sign in or create an account with email and password, or continue with Google. Sign in to see shared listings.</p>
+        <p>Use the profile button to sign in or create an account with email and password, or continue with Google. Add your first and last name in your profile before posting or accepting swaps.</p>
       </div>
       <div class="tutorial-step" hidden>
         <span class="tutorial-number">02</span>
@@ -179,6 +179,22 @@
         <span class="avatar avatar-small" id="account-avatar">AN</span>
         <div><strong id="account-name">Your account</strong><span id="account-email">Signed in with Firebase</span></div>
       </div>
+      <section class="recurring-settings">
+        <h3>Your name</h3>
+        <p class="schedule-help">Only your first name appears on listings. Your full name is shared with the other participant after a swap is accepted.</p>
+        <form id="name-form" class="availability-form">
+          <label>First name<input name="firstName" required maxlength="60" autocomplete="given-name"></label>
+          <label>Last name<input name="lastName" required maxlength="140" autocomplete="family-name"></label>
+          <button class="outline-button" type="submit">Save name</button>
+        </form>
+        <p class="schedule-help" id="name-status" role="status"></p>
+      </section>
+      <section class="recurring-settings">
+        <h3>Older listings</h3>
+        <p class="schedule-help">Older listings are hidden until you update their location and republish them.</p>
+        <div id="legacy-list"></div>
+        <p class="schedule-help" id="legacy-status" role="status"></p>
+      </section>
       <section class="recurring-settings" aria-labelledby="recurring-title">
         <h3 id="recurring-title">Repeating unavailable times</h3>
         <p class="schedule-help">These apply to all your swaps. An overlapping lesson will be cleared. Times repeat in the time zone shown when added; clock changes may extend a blocked time.</p>
@@ -221,7 +237,12 @@
         <div><span class="section-kicker">OFFER A SKILL</span><h2>Share what you know</h2></div>
         <button class="close-button" type="button" data-close aria-label="Close">×</button>
       </div>
-      <label>City / Kibbutz<input name="location" required maxlength="40" placeholder="Tel Aviv or Kibbutz Yagur"></label>
+      <label>Location type<select name="locationType"><option value="local">In person</option><option value="online">Online only</option></select></label>
+      <div class="location-fields">
+        <label>Country<select name="country" required><option value="">Select a country</option></select></label>
+        <label>City / Kibbutz<select name="city" required disabled><option value="">Select a country first</option></select></label>
+      </div>
+      <p class="form-note">Places adapted from <a href="https://www.geonames.org/">GeoNames</a> (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>); some small places may be missing.</p>
       <label>Skill you can teach<input name="skill" required maxlength="40" placeholder="e.g. Home gardening"></label>
       <label>Category<select name="category" required>
         <option value="Creative">Creative</option>
@@ -242,7 +263,12 @@
         <div><span class="section-kicker">REQUEST A SKILL</span><h2>What would you like to learn?</h2></div>
         <button class="close-button" type="button" data-close aria-label="Close">×</button>
       </div>
-      <label>City / Kibbutz<input name="location" required maxlength="40" placeholder="Tel Aviv or Kibbutz Yagur"></label>
+      <label>Location type<select name="locationType"><option value="local">In person</option><option value="online">Online only</option></select></label>
+      <div class="location-fields">
+        <label>Country<select name="country" required><option value="">Select a country</option></select></label>
+        <label>City / Kibbutz<select name="city" required disabled><option value="">Select a country first</option></select></label>
+      </div>
+      <p class="form-note">Places adapted from <a href="https://www.geonames.org/">GeoNames</a> (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>); some small places may be missing.</p>
       <label>Skill you want to learn<input name="skill" required maxlength="40" placeholder="e.g. Conversational French"></label>
       <label>Category<select name="category" required>
         <option value="Creative">Creative</option>
@@ -370,6 +396,7 @@
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
   <script src="firebase-config.js"></script>
-  <script src="app.js?v=20261216-recurring"></script>
+  <script src="locations.js?v=20261216-privacy"></script>
+  <script src="app.js?v=20261216-privacy"></script>
 </body>
 </html>
