@@ -6,7 +6,7 @@
   <meta name="description" content="Trade what you know for what you want to learn. A local-first skill swap community.">
   <meta name="google-site-verification" content="rjCVSSvxe_A1cxR9zRNBpQcy4XEy9KQCtvBiYPrn714">
   <title>Loop — Swap skills, grow together</title>
-  <link rel="stylesheet" href="styles.css?v=20261216-calendar">
+  <link rel="stylesheet" href="styles.css?v=20261216-recurring">
 </head>
 <body>
   <header class="site-header">
@@ -179,6 +179,38 @@
         <span class="avatar avatar-small" id="account-avatar">AN</span>
         <div><strong id="account-name">Your account</strong><span id="account-email">Signed in with Firebase</span></div>
       </div>
+      <section class="recurring-settings" aria-labelledby="recurring-title">
+        <h3 id="recurring-title">Repeating unavailable times</h3>
+        <p class="schedule-help">These apply to all your swaps. An overlapping lesson will be cleared. Times repeat in the time zone shown when added; clock changes may extend a blocked time.</p>
+        <div id="recurring-list"></div>
+        <form id="recurring-form" class="availability-form">
+          <label>Repeat
+            <select id="recurring-frequency">
+              <option value="daily">Every day</option>
+              <option value="weekly">Selected days every week</option>
+            </select>
+          </label>
+          <fieldset id="recurring-days" hidden>
+            <legend>Days of the week</legend>
+            <label><input type="checkbox" value="0"> Sun</label>
+            <label><input type="checkbox" value="1"> Mon</label>
+            <label><input type="checkbox" value="2"> Tue</label>
+            <label><input type="checkbox" value="3"> Wed</label>
+            <label><input type="checkbox" value="4"> Thu</label>
+            <label><input type="checkbox" value="5"> Fri</label>
+            <label><input type="checkbox" value="6"> Sat</label>
+          </fieldset>
+          <label class="inline-check"><input id="recurring-all-day" type="checkbox"> Unavailable all day</label>
+          <div class="calendar-fields" id="recurring-times">
+            <label>From <input id="recurring-start" type="time"></label>
+            <label>Until <input id="recurring-end" type="time"></label>
+          </div>
+          <p class="schedule-help">An end time earlier than the start means the following day.</p>
+          <p class="schedule-help" id="recurring-timezone"></p>
+          <button class="outline-button" type="submit">Add repeating time</button>
+        </form>
+        <p class="schedule-help" id="recurring-status" role="status"></p>
+      </section>
       <button class="auth-switch" id="signout-button" type="button">Sign out</button>
     </div>
   </dialog>
@@ -338,6 +370,6 @@
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
   <script src="firebase-config.js"></script>
-  <script src="app.js?v=20261216-calendar"></script>
+  <script src="app.js?v=20261216-recurring"></script>
 </body>
 </html>

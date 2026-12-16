@@ -36,6 +36,15 @@ let activeSchedule = null;
 let calendarEntries = [];
 let calendarDate = null;
 let scheduleReady = false;
+let scheduleCalendarReady = false;
+let scheduleRecurringReady = {};
+let scheduleRecurring = {};
+let unsubscribeScheduleRecurring = [];
+let scheduleGeneration = 0;
+let scheduleReconciling = false;
+let unsubscribeRecurring = null;
+let recurringEntries = [];
+let recurringReady = false;
 let authGeneration = 0;
 let listingsStatus = "signed-out";
 let swapsStatus = "signed-out";
@@ -266,7 +275,7 @@ function render() {
     const updated = [...state.incomingSwaps, ...state.outgoingSwaps].find(item => item.id === activeSchedule.id);
     if (updated) {
       activeSchedule = updated;
-      renderSchedule();
+      updateScheduleReadiness();
     }
   }
 }
@@ -417,6 +426,200 @@ function overlaps(firstStart, firstEnd, secondStart, secondEnd) {
   return firstStart < secondEnd && secondStart < firstEnd;
 }
 
+const timezoneFormatters = new Map();
+
+function timezoneParts(milliseconds, timezone) {
+  if (!timezoneFormatters.has(timezone)) {
+    timezoneFormatters.set(timezone, new Intl.DateTimeFormat("en-US-u-ca-gregory-nu-latn", {
+      timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit",
+      hour: "2-digit", minute: "2-digit", hourCycle: "h23"
+    }));
+  }
+  const parts = {};
+  for (const part of timezoneFormatters.get(timezone).formatToParts(new Date(milliseconds))) {
+    if (part.type !== "literal") parts[part.type] = Number(part.value);
+  }
+  return parts;
+}
+
+function wallTimeToMillis(day, minutes, timezone, endBoundary) {
+  const target = day + minutes * 60000;
+  const offsets = new Set([-172800000, 0, 172800000].map(delta => {
+    const sample = target + delta;
+    const parts = timezoneParts(sample, timezone);
+    return Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute) - sample;
+  }));
+  const candidates = [...offsets].map(offset => target - offset);
+  const matches = candidates.filter(candidate => {
+    const parts = timezoneParts(candidate, timezone);
+    return Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute) === target;
+  });
+  // Cover both sides of repeated or skipped local times during clock changes.
+  const possible = matches.length ? matches : candidates;
+  return endBoundary ? Math.max(...possible) : Math.min(...possible);
+}
+
+function recurringIntervals(entries, start, end) {
+  const results = [];
+  for (const entry of entries) {
+    const first = timezoneParts(start, entry.timezone);
+    const last = timezoneParts(end - 1, entry.timezone);
+    const firstDay = Date.UTC(first.year, first.month - 1, first.day) - 86400000;
+    const lastDay = Date.UTC(last.year, last.month - 1, last.day);
+    for (let day = firstDay; day <= lastDay; day += 86400000) {
+      if (!entry.days.includes(new Date(day).getUTCDay())) continue;
+      const startTime = wallTimeToMillis(day, entry.start, entry.timezone, false);
+      const endMinutes = entry.end <= entry.start ? entry.end + 1440 : entry.end;
+      const endTime = wallTimeToMillis(day, endMinutes, entry.timezone, true);
+      if (overlaps(start, end, startTime, endTime)) results.push({ start: startTime, end: endTime });
+    }
+  }
+  return results;
+}
+
+function recurringOverlaps(entries, start, end) {
+  if (!entries.length) return false;
+  if (end - start > 9 * 86400000) return true;
+  return recurringIntervals(entries, start, end).length > 0;
+}
+
+function readRecurring(snapshot) {
+  if (!snapshot.exists) return [];
+  const entries = snapshot.data().entries;
+  if (!Array.isArray(entries) || entries.length > 100 || entries.some(entry =>
+    !entry || !Array.isArray(entry.days) || !entry.days.length || entry.days.length > 7
+    || entry.days.some(day => !Number.isInteger(day) || day < 0 || day > 6)
+    || !Number.isInteger(entry.start) || entry.start < 0 || entry.start > 1439
+    || !Number.isInteger(entry.end) || entry.end < 0 || entry.end > 1440
+    || entry.start === entry.end || typeof entry.timezone !== "string" || entry.timezone.length > 80)) {
+    throw new Error("Invalid repeating calendar data.");
+  }
+  for (const entry of entries) timezoneParts(Date.now(), entry.timezone);
+  return entries;
+}
+
+function recurringRef(userId) {
+  return db.collection("users").doc(userId).collection("settings").doc("recurring");
+}
+
+function renderRecurringSettings() {
+  const list = $("#recurring-list");
+  list.replaceChildren();
+  $("#recurring-form button").disabled = !recurringReady;
+  if (!recurringEntries.length) {
+    const empty = document.createElement("p");
+    empty.className = "schedule-help";
+    empty.textContent = recurringReady ? "No repeating unavailable times." : "Loading repeating times...";
+    list.append(empty);
+  }
+  const days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  const time = minutes => `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+  for (const entry of recurringEntries) {
+    const row = document.createElement("div");
+    row.className = "availability-slot";
+    const text = document.createElement("span");
+    const dayText = entry.days.length === 7 ? "Every day" : entry.days.map(day => days[day]).join(", ");
+    const timeText = entry.start === 0 && entry.end === 1440 ? "all day" : `${time(entry.start)}–${time(entry.end)}${entry.end < entry.start ? " (next day)" : ""}`;
+    text.textContent = `${dayText}: ${timeText} (${entry.timezone})`;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "outline-button";
+    button.textContent = "Remove";
+    button.disabled = !recurringReady;
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      try {
+        await updateRecurring(entry, true);
+        $("#recurring-status").textContent = "Repeating time removed.";
+      } catch (error) {
+        console.error("Could not remove repeating time:", error);
+        $("#recurring-status").textContent = error.message || "Could not remove the repeating time. Please try again.";
+        button.disabled = false;
+      }
+    });
+    row.append(text, button);
+    list.append(row);
+  }
+}
+
+async function updateRecurring(entry, remove) {
+  const user = auth?.currentUser;
+  if (!user || !db || !recurringReady) throw new Error("Wait for your profile to load and try again.");
+  const swaps = db.collection("swaps");
+  const [incoming, outgoing] = await Promise.all([
+    swaps.where("recipientId", "==", user.uid).get({ source: "server" }),
+    swaps.where("senderId", "==", user.uid).get({ source: "server" })
+  ]);
+  const ids = [...new Set([...incoming.docs, ...outgoing.docs].map(doc => doc.id))];
+  const settings = recurringRef(user.uid);
+  await db.runTransaction(async transaction => {
+    const snapshots = await Promise.all([
+      transaction.get(settings),
+      ...ids.map(id => transaction.get(swaps.doc(id)))
+    ]);
+    const previous = readRecurring(snapshots[0]);
+    const entries = [...previous];
+    const index = entries.findIndex(item => item.start === entry.start && item.end === entry.end
+      && item.timezone === entry.timezone && item.days.length === entry.days.length
+      && item.days.every((day, position) => day === entry.days[position]));
+    if (remove) {
+      if (index < 0) throw new Error("This repeating time was already removed.");
+      entries.splice(index, 1);
+    } else {
+      if (index >= 0) throw new Error("This repeating time is already saved.");
+      if (entries.length >= 100) throw new Error("Remove a repeating time before adding another.");
+      entries.push(entry);
+    }
+    const conflicts = snapshots.slice(1).filter(snapshot => {
+      if (!snapshot.exists) return false;
+      const swap = snapshot.data();
+      return swap.status === "accepted" && ["proposed", "confirmed"].includes(swap.lessonStatus)
+        && swap.lessonEnd.toMillis() > Date.now()
+        && recurringOverlaps([...previous, ...entries], swap.lessonStart.toMillis(), swap.lessonEnd.toMillis());
+    });
+    if (conflicts.length > 499) throw new Error("Too many lessons conflict to update at once. Please clear some lessons and try again.");
+    transaction.set(settings, { entries });
+    for (const conflict of conflicts) transaction.update(conflict.ref, { lessonStatus: null });
+  });
+}
+
+$("#recurring-frequency").addEventListener("change", event => {
+  $("#recurring-days").hidden = event.currentTarget.value !== "weekly";
+});
+$("#recurring-all-day").addEventListener("change", event => {
+  $("#recurring-times").hidden = event.currentTarget.checked;
+});
+$("#recurring-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const button = $("#recurring-form button");
+  button.disabled = true;
+  try {
+    const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (!timezone) throw new Error("Your time zone could not be detected.");
+    const days = $("#recurring-frequency").value === "daily"
+      ? [0, 1, 2, 3, 4, 5, 6]
+      : $$("#recurring-days input:checked").map(input => Number(input.value));
+    if (!days.length) throw new Error("Choose at least one day.");
+    const allDay = $("#recurring-all-day").checked;
+    const parseTime = value => {
+      if (!/^\d{2}:\d{2}$/.test(value)) throw new Error("Choose a start and end time.");
+      const [hours, minutes] = value.split(":").map(Number);
+      if (hours > 23 || minutes > 59) throw new Error("Choose a valid time.");
+      return hours * 60 + minutes;
+    };
+    const start = allDay ? 0 : parseTime($("#recurring-start").value);
+    const end = allDay ? 1440 : parseTime($("#recurring-end").value);
+    if (start === end) throw new Error("Choose different times, or select all day.");
+    await updateRecurring({ days, start, end, timezone }, false);
+    $("#recurring-status").textContent = "Repeating time saved. Overlapping lessons were cleared.";
+  } catch (error) {
+    console.error("Could not save repeating time:", error);
+    $("#recurring-status").textContent = error.message || "Could not save the repeating time. Please try again.";
+  } finally {
+    button.disabled = !recurringReady;
+  }
+});
+
 function readCalendarIntervals(snapshot) {
   if (!snapshot.exists) return [];
   const intervals = snapshot.data().intervals;
@@ -463,13 +666,31 @@ async function updateUnavailable(entry, remove) {
   });
 }
 
+function entriesForCalendarDay(date) {
+  const start = date.getTime();
+  const end = calendarDayEnd(date);
+  const oneTime = calendarEntries.filter(item => overlaps(start, end, item.start, item.end));
+  const repeating = Object.entries(scheduleRecurring).flatMap(([ownerId, entries]) =>
+    recurringIntervals(entries, start, end).map(item => ({ ...item, ownerId, repeating: true })));
+  return [...oneTime, ...repeating];
+}
+
+function lessonHasRecurringConflict(swap) {
+  return ["proposed", "confirmed"].includes(swap.lessonStatus)
+    && Object.values(scheduleRecurring).some(entries =>
+      recurringOverlaps(entries, swap.lessonStart.toMillis(), swap.lessonEnd.toMillis()));
+}
+
 function renderSchedule() {
   const user = auth?.currentUser;
   const swap = activeSchedule;
   if (!user || !swap || !calendarDate) return;
   const hasLesson = ["proposed", "confirmed"].includes(swap.lessonStatus);
+  const conflict = hasLesson && lessonHasRecurringConflict(swap);
   const legacy = !("lessonStatus" in swap) && swap.scheduledAt;
-  if (hasLesson) {
+  if (conflict) {
+    $("#schedule-selected").textContent = "This lesson overlaps a repeating unavailable time and must be rescheduled.";
+  } else if (hasLesson) {
     const label = swap.lessonStatus === "confirmed" ? "Confirmed" : swap.lessonProposer === user.uid ? "Waiting for their confirmation" : "Waiting for your confirmation";
     $("#schedule-selected").textContent = `${label}: ${formatCalendarTime(swap.lessonStart.toMillis())} – ${formatCalendarTime(swap.lessonEnd.toMillis())}`;
   } else if (legacy) {
@@ -477,11 +698,11 @@ function renderSchedule() {
   } else {
     $("#schedule-selected").textContent = "No lesson time confirmed.";
   }
-  $("#confirm-lesson").hidden = !(swap.lessonStatus === "proposed" && swap.lessonProposer !== user.uid);
+  $("#confirm-lesson").hidden = conflict || !(swap.lessonStatus === "proposed" && swap.lessonProposer !== user.uid);
   $("#confirm-lesson").disabled = !scheduleReady;
   $("#cancel-lesson").hidden = !hasLesson;
   $("#cancel-lesson").disabled = !scheduleReady;
-  $("#calendar-actions").hidden = swap.lessonStatus !== "confirmed";
+  $("#calendar-actions").hidden = conflict || swap.lessonStatus !== "confirmed";
   $("#meeting-type").value = swap.meetingType || "";
   $("#meeting-type").disabled = !scheduleReady;
   $("#availability-form button").disabled = !scheduleReady;
@@ -502,8 +723,7 @@ function renderSchedule() {
   const days = new Date(year, month + 1, 0).getDate();
   for (let day = 1; day <= days; day++) {
     const date = new Date(year, month, day);
-    const end = calendarDayEnd(date);
-    const entries = calendarEntries.filter(item => overlaps(date.getTime(), end, item.start, item.end));
+    const entries = entriesForCalendarDay(date);
     const button = document.createElement("button");
     button.type = "button";
     button.className = `calendar-day${day === calendarDate.getDate() ? " selected" : ""}`;
@@ -520,8 +740,7 @@ function renderSchedule() {
   }
   const list = $("#availability-list");
   list.replaceChildren();
-  const selected = calendarEntries.filter(item => overlaps(calendarDate.getTime(), calendarDayEnd(calendarDate), item.start, item.end))
-    .sort((a, b) => a.start - b.start);
+  const selected = entriesForCalendarDay(calendarDate).sort((a, b) => a.start - b.start);
   if (!selected.length) {
     const empty = document.createElement("p");
     empty.className = "schedule-help";
@@ -532,9 +751,9 @@ function renderSchedule() {
     const row = document.createElement("div");
     row.className = "availability-slot";
     const text = document.createElement("span");
-    text.textContent = `${entry.ownerId === user.uid ? "You" : "Them"}: ${formatCalendarTime(entry.start)} – ${formatCalendarTime(entry.end)}`;
+    text.textContent = `${entry.ownerId === user.uid ? "You" : "Them"}: ${formatCalendarTime(entry.start)} – ${formatCalendarTime(entry.end)}${entry.repeating ? " (repeating)" : ""}`;
     row.append(text);
-    if (entry.ownerId === user.uid) {
+    if (entry.ownerId === user.uid && !entry.repeating) {
       const button = document.createElement("button");
       button.type = "button";
       button.className = "outline-button";
@@ -556,6 +775,60 @@ function renderSchedule() {
   }
 }
 
+function updateScheduleReadiness() {
+  const swap = activeSchedule;
+  scheduleReady = Boolean(swap && scheduleCalendarReady
+    && scheduleRecurringReady[swap.senderId] && scheduleRecurringReady[swap.recipientId]);
+  if (scheduleReady) $("#availability-status").textContent = "";
+  renderSchedule();
+  if (scheduleReady && lessonHasRecurringConflict(swap) && !scheduleReconciling) {
+    const generation = scheduleGeneration;
+    scheduleReconciling = true;
+    const swapRef = db.collection("swaps").doc(swap.id);
+    db.runTransaction(async transaction => {
+      const [current, sender, recipient] = await Promise.all([
+        transaction.get(swapRef),
+        transaction.get(recurringRef(swap.senderId)),
+        transaction.get(recurringRef(swap.recipientId))
+      ]);
+      if (!current.exists) throw new Error("This swap is no longer available.");
+      const lesson = current.data();
+      if (["proposed", "confirmed"].includes(lesson.lessonStatus)
+        && recurringOverlaps([...readRecurring(sender), ...readRecurring(recipient)], lesson.lessonStart.toMillis(), lesson.lessonEnd.toMillis())) {
+        transaction.update(swapRef, { lessonStatus: null });
+      }
+    }).catch(error => {
+      console.error("Could not clear the conflicting lesson:", error);
+      if (generation === scheduleGeneration) $("#availability-status").textContent = "Could not clear the conflicting lesson. Please try again.";
+    }).finally(() => {
+      if (generation === scheduleGeneration) scheduleReconciling = false;
+    });
+  }
+}
+
+function watchScheduleRecurring(userId, swapId, generation) {
+  const unsubscribe = recurringRef(userId).onSnapshot(snapshot => {
+    if (generation !== scheduleGeneration || activeSchedule?.id !== swapId) return;
+    try {
+      scheduleRecurring[userId] = readRecurring(snapshot);
+      scheduleRecurringReady[userId] = true;
+      updateScheduleReadiness();
+    } catch (error) {
+      console.error("Could not read repeating times:", error);
+      scheduleRecurringReady[userId] = false;
+      updateScheduleReadiness();
+      $("#availability-status").textContent = "Could not read repeating times. Close scheduling and try again.";
+    }
+  }, error => {
+    if (generation !== scheduleGeneration || activeSchedule?.id !== swapId) return;
+    console.error("Could not load repeating times:", error);
+    scheduleRecurringReady[userId] = false;
+    updateScheduleReadiness();
+    $("#availability-status").textContent = "Could not load repeating times. Close scheduling and try again.";
+  });
+  unsubscribeScheduleRecurring.push(unsubscribe);
+}
+
 function openSchedule(id) {
   const user = auth?.currentUser;
   const swap = [...state.incomingSwaps, ...state.outgoingSwaps].find(item => item.id === id);
@@ -564,7 +837,12 @@ function openSchedule(id) {
     return;
   }
   activeSchedule = swap;
+  const generation = ++scheduleGeneration;
+  scheduleReconciling = false;
   calendarEntries = [];
+  scheduleRecurring = {};
+  scheduleRecurringReady = {};
+  scheduleCalendarReady = false;
   const initialDate = swap.lessonStart?.toDate() || swap.scheduledAt?.toDate() || new Date();
   calendarDate = new Date(initialDate.getFullYear(), initialDate.getMonth(), initialDate.getDate());
   scheduleReady = false;
@@ -573,38 +851,60 @@ function openSchedule(id) {
   renderSchedule();
   $("#schedule-dialog").showModal();
   unsubscribeSchedule = db.collection("swaps").doc(id).collection("calendar").onSnapshot(snapshot => {
-    if (activeSchedule?.id !== id) return;
+    if (generation !== scheduleGeneration || activeSchedule?.id !== id) return;
     try {
       calendarEntries = snapshot.docs.flatMap(doc => readCalendarIntervals(doc).map(item => ({ ...item, ownerId: doc.id })));
-      scheduleReady = true;
-      $("#availability-status").textContent = "";
+      scheduleCalendarReady = true;
+      updateScheduleReadiness();
     } catch (error) {
       console.error("Could not read calendar:", error);
-      scheduleReady = false;
+      scheduleCalendarReady = false;
+      updateScheduleReadiness();
       $("#availability-status").textContent = "Could not read calendar data. Close scheduling and try again.";
     }
-    renderSchedule();
   }, error => {
-    if (activeSchedule?.id !== id) return;
+    if (generation !== scheduleGeneration || activeSchedule?.id !== id) return;
     console.error("Could not load calendar:", error);
-    scheduleReady = false;
+    scheduleCalendarReady = false;
+    updateScheduleReadiness();
     $("#availability-status").textContent = "Could not load the calendar. Close scheduling and try again.";
-    renderSchedule();
   });
+  watchScheduleRecurring(user.uid, id, generation);
+  const otherId = swap.senderId === user.uid ? swap.recipientId : swap.senderId;
+  db.collection("users").doc(otherId).collection("recurringAccess").doc(user.uid).set({ swapId: id })
+    .then(() => {
+      if (generation === scheduleGeneration && activeSchedule?.id === id && auth?.currentUser?.uid === user.uid) {
+        watchScheduleRecurring(otherId, id, generation);
+      }
+    })
+    .catch(error => {
+      if (generation !== scheduleGeneration || activeSchedule?.id !== id) return;
+      console.error("Could not access repeating times:", error);
+      scheduleRecurringReady[otherId] = false;
+      updateScheduleReadiness();
+      $("#availability-status").textContent = "Could not access the other person's repeating times. Close scheduling and try again.";
+    });
 }
 
 $("#schedule-dialog").addEventListener("close", () => {
+  scheduleGeneration++;
+  scheduleReconciling = false;
   if (unsubscribeSchedule) unsubscribeSchedule();
   unsubscribeSchedule = null;
+  unsubscribeScheduleRecurring.forEach(unsubscribe => unsubscribe());
+  unsubscribeScheduleRecurring = [];
   activeSchedule = null;
   calendarEntries = [];
   calendarDate = null;
   scheduleReady = false;
+  scheduleCalendarReady = false;
+  scheduleRecurring = {};
+  scheduleRecurringReady = {};
 });
 
 $("#add-to-calendar").addEventListener("click", () => {
   const swap = activeSchedule;
-  if (swap?.lessonStatus !== "confirmed") {
+  if (!scheduleReady || swap?.lessonStatus !== "confirmed" || lessonHasRecurringConflict(swap)) {
     showToast("Confirm a lesson time before adding it to your calendar.");
     return;
   }
@@ -694,10 +994,12 @@ async function saveLesson(start, end, confirm) {
   if (!user || !swap || !db || !scheduleReady) throw new Error("Reopen scheduling and try again.");
   const swapRef = db.collection("swaps").doc(swap.id);
   await db.runTransaction(async transaction => {
-    const [current, senderCalendar, recipientCalendar] = await Promise.all([
+    const [current, senderCalendar, recipientCalendar, senderRecurring, recipientRecurring] = await Promise.all([
       transaction.get(swapRef),
       transaction.get(swapRef.collection("calendar").doc(swap.senderId)),
-      transaction.get(swapRef.collection("calendar").doc(swap.recipientId))
+      transaction.get(swapRef.collection("calendar").doc(swap.recipientId)),
+      transaction.get(recurringRef(swap.senderId)),
+      transaction.get(recurringRef(swap.recipientId))
     ]);
     if (!current.exists || current.data().status !== "accepted") throw new Error("This swap is no longer available.");
     const lesson = current.data();
@@ -710,17 +1012,22 @@ async function saveLesson(start, end, confirm) {
       throw new Error("Choose a future time and a valid duration.");
     }
     const unavailable = [...readCalendarIntervals(senderCalendar), ...readCalendarIntervals(recipientCalendar)];
-    if (unavailable.some(item => overlaps(start, end, item.start, item.end))) {
+    if (unavailable.some(item => overlaps(start, end, item.start, item.end))
+      || recurringOverlaps([...readRecurring(senderRecurring), ...readRecurring(recipientRecurring)], start, end)) {
       throw new Error("This lesson overlaps an unavailable time. Choose another time.");
     }
     if (confirm) {
-      transaction.update(swapRef, { lessonStatus: "confirmed" });
+      transaction.update(swapRef, {
+        lessonStatus: "confirmed",
+        lessonUpdatedAt: firebase.firestore.FieldValue.serverTimestamp()
+      });
     } else {
       transaction.update(swapRef, {
         lessonStart: firebase.firestore.Timestamp.fromMillis(start),
         lessonEnd: firebase.firestore.Timestamp.fromMillis(end),
         lessonProposer: user.uid,
-        lessonStatus: "proposed"
+        lessonStatus: "proposed",
+        lessonUpdatedAt: firebase.firestore.FieldValue.serverTimestamp()
       });
     }
   });
@@ -1094,6 +1401,13 @@ $("#theme-button").addEventListener("click", () => {
 if (auth) {
   auth.onAuthStateChanged(user => {
     const generation = ++authGeneration;
+    if (unsubscribeRecurring) unsubscribeRecurring();
+    unsubscribeRecurring = null;
+    recurringEntries = [];
+    recurringReady = false;
+    $("#recurring-status").textContent = user ? "Loading repeating times..." : "Sign in to manage repeating times.";
+    $("#recurring-timezone").textContent = `New times use your current time zone: ${Intl.DateTimeFormat().resolvedOptions().timeZone || "unavailable"}.`;
+    renderRecurringSettings();
     if (unsubscribeSkills) unsubscribeSkills();
     unsubscribeSkills = null;
     unsubscribeSwaps.forEach(unsubscribe => unsubscribe());
@@ -1107,10 +1421,15 @@ if (auth) {
     chatReady = false;
     if (unsubscribeSchedule) unsubscribeSchedule();
     unsubscribeSchedule = null;
+    unsubscribeScheduleRecurring.forEach(unsubscribe => unsubscribe());
+    unsubscribeScheduleRecurring = [];
     activeSchedule = null;
     calendarEntries = [];
     calendarDate = null;
     scheduleReady = false;
+    scheduleCalendarReady = false;
+    scheduleRecurring = {};
+    scheduleRecurringReady = {};
     skills.length = 0;
     state.incomingSwaps = [];
     state.outgoingSwaps = [];
@@ -1119,6 +1438,25 @@ if (auth) {
     updateProfileUI();
     render();
     if (!user || !db) return;
+    unsubscribeRecurring = recurringRef(user.uid).onSnapshot(snapshot => {
+      if (generation !== authGeneration) return;
+      try {
+        recurringEntries = readRecurring(snapshot);
+        recurringReady = true;
+        if ($("#recurring-status").textContent === "Loading repeating times...") $("#recurring-status").textContent = "";
+      } catch (error) {
+        console.error("Could not read repeating times:", error);
+        recurringReady = false;
+        $("#recurring-status").textContent = "Could not read repeating times. Please reload.";
+      }
+      renderRecurringSettings();
+    }, error => {
+      if (generation !== authGeneration) return;
+      console.error("Could not load repeating times:", error);
+      recurringReady = false;
+      $("#recurring-status").textContent = "Could not load repeating times. Please reload.";
+      renderRecurringSettings();
+    });
     unsubscribeSkills = db.collection("skills").onSnapshot(snapshot => {
       if (generation !== authGeneration) return;
       skills.splice(0, skills.length, ...snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id })));

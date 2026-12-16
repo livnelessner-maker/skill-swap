@@ -49,6 +49,40 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    match /users/{userId}/recurringAccess/{viewerId} {
+      function acceptedSwap(swapId) {
+        let swap = get(/databases/$(database)/documents/swaps/$(swapId)).data;
+        return swap.status == 'accepted'
+          && ((swap.senderId == userId && swap.recipientId == viewerId)
+            || (swap.recipientId == userId && swap.senderId == viewerId));
+      }
+      allow read: if signedIn() && (request.auth.uid == userId || request.auth.uid == viewerId);
+      allow create, update: if signedIn() && request.auth.uid == viewerId
+        && request.resource.data.keys().hasOnly(['swapId'])
+        && request.resource.data.keys().hasAll(['swapId'])
+        && request.resource.data.swapId is string
+        && acceptedSwap(request.resource.data.swapId);
+      allow delete: if false;
+    }
+
+    match /users/{userId}/settings/recurring {
+      function participant() {
+        let access = get(/databases/$(database)/documents/users/$(userId)/recurringAccess/$(request.auth.uid)).data;
+        let swap = get(/databases/$(database)/documents/swaps/$(access.swapId)).data;
+        return swap.status == 'accepted'
+          && ((swap.senderId == userId && swap.recipientId == request.auth.uid)
+            || (swap.recipientId == userId && swap.senderId == request.auth.uid));
+      }
+      allow get: if signedIn() && (request.auth.uid == userId || participant());
+      allow list: if false;
+      allow create, update: if signedIn() && request.auth.uid == userId
+        && request.resource.data.keys().hasOnly(['entries'])
+        && request.resource.data.keys().hasAll(['entries'])
+        && request.resource.data.entries is list
+        && request.resource.data.entries.size() <= 100;
+      allow delete: if false;
+    }
+
     match /swaps/{swapId} {
       allow read: if signedIn()
         && (resource.data.senderId == request.auth.uid || resource.data.recipientId == request.auth.uid);
@@ -92,21 +126,22 @@ service cloud.firestore {
           && (
             (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['meetingType'])
               && request.resource.data.meetingType in ['phone', 'google-meet', 'zoom', 'in-person'])
-            || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lessonStart', 'lessonEnd', 'lessonProposer', 'lessonStatus'])
+            || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lessonStart', 'lessonEnd', 'lessonProposer', 'lessonStatus', 'lessonUpdatedAt'])
               && request.resource.data.lessonStatus == 'proposed'
               && request.resource.data.lessonProposer == request.auth.uid
+              && request.resource.data.lessonUpdatedAt == request.time
               && request.resource.data.lessonStart is timestamp
               && request.resource.data.lessonStart > request.time
               && request.resource.data.lessonEnd is timestamp
               && request.resource.data.lessonEnd > request.resource.data.lessonStart)
             || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lessonStatus'])
-              && (
-                request.resource.data.lessonStatus == null
-                || (resource.data.lessonStatus == 'proposed'
-                  && resource.data.lessonProposer != request.auth.uid
-                  && resource.data.lessonStart > request.time
-                  && request.resource.data.lessonStatus == 'confirmed')
-              ))
+              && request.resource.data.lessonStatus == null)
+            || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lessonStatus', 'lessonUpdatedAt'])
+              && resource.data.lessonStatus == 'proposed'
+              && resource.data.lessonProposer != request.auth.uid
+              && resource.data.lessonStart > request.time
+              && request.resource.data.lessonStatus == 'confirmed'
+              && request.resource.data.lessonUpdatedAt == request.time)
           ))
       );
       allow delete: if false;
