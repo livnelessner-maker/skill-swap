@@ -1,7 +1,4 @@
-const skills = readStorage("loop-user-skills", []).map(item => ({
-  ...item,
-  type: item.type || "offered"
-}));
+const skills = [];
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -12,8 +9,8 @@ const state = {
   view: "offered",
   sort: "recent",
   profile: readStorage("loop-profile", null),
-  saved: new Set(readStorage("loop-saved", []).filter(id => skills.some(skill => skill.id === id))),
-  swaps: readStorage("loop-swaps", []).filter(swap => skills.some(skill => skill.id === swap.skillId)),
+  saved: new Set(readStorage("loop-saved", [])),
+  swaps: readStorage("loop-swaps", []),
   activeSkill: null
 };
 
@@ -26,6 +23,10 @@ const firebaseReady = Boolean(window.firebase &&
 const auth = firebaseReady
   ? (firebase.apps.length ? firebase.app() : firebase.initializeApp(firebaseConfig)).auth()
   : null;
+const db = auth && typeof firebase.firestore === "function" ? firebase.firestore() : null;
+let unsubscribeSkills = null;
+let authGeneration = 0;
+let listingsStatus = "signed-out";
 let authMode = "signin";
 
 function readStorage(key, fallback) {
@@ -39,6 +40,54 @@ function readStorage(key, fallback) {
 
 function writeStorage(key, value) {
   localStorage.setItem(key, JSON.stringify(value));
+}
+
+async function migrateLocalSkills(user, generation) {
+  let localSkills;
+  try {
+    localSkills = JSON.parse(localStorage.getItem("loop-user-skills") || "[]");
+    if (!Array.isArray(localSkills)) throw new Error("Local listings are not an array.");
+  } catch (error) {
+    console.error("Could not read local listings for migration:", error);
+    showToast("Could not read older local listings. Your browser data was not changed.");
+    return;
+  }
+  try {
+    for (const item of localSkills.filter(skill => skill.ownerId === user.uid)) {
+      if (generation !== authGeneration) return;
+      const listing = {
+        id: item.id,
+        type: item.type || "offered",
+        listingId: item.listingId || item.id,
+        ownerId: user.uid,
+        name: item.name,
+        initials: item.initials,
+        avatar: "#537864",
+        location: item.location || item.neighborhood,
+        skill: item.skill,
+        category: item.category,
+        description: item.description,
+        createdAt: item.createdAt || new Date().toISOString()
+      };
+      if (item.wants) listing.wants = item.wants;
+      const ref = db.collection("skills").doc(listing.id);
+      const marker = db.collection("users").doc(user.uid).collection("migratedSkills").doc(listing.id);
+      await db.runTransaction(async transaction => {
+        const [previous, existing] = await Promise.all([transaction.get(marker), transaction.get(ref)]);
+        if (previous.exists) return;
+        if (existing.exists && existing.data().ownerId !== user.uid) {
+          throw new Error("A listing with this ID belongs to another user.");
+        }
+        if (!existing.exists) transaction.set(ref, listing);
+        transaction.set(marker, { migrated: true });
+      });
+    }
+  } catch (error) {
+    console.error("Could not migrate local listings:", error);
+    if (generation === authGeneration) {
+      showToast("Could not sync older listings. Check Firestore setup and reload; local data is safe.");
+    }
+  }
 }
 
 function getInitials(name) {
@@ -84,7 +133,7 @@ function skillCard(item) {
     <article class="skill-card">
       <div class="card-top">
         <div class="card-person">
-          <span class="avatar card-avatar" style="background:${item.avatar}">${escapeHtml(item.initials)}</span>
+          <span class="avatar card-avatar" style="background:#537864">${escapeHtml(item.initials)}</span>
           <div>
             <div class="person-name">${escapeHtml(item.name)}</div>
             <div class="person-meta">${escapeHtml(item.location || item.neighborhood)}</div>
@@ -104,8 +153,8 @@ function skillCard(item) {
       <div class="card-footer">
         <div class="rating"><span>${isOwned ? "Your listing" : "New to Loop"}</span></div>
         ${isOwned
-          ? `<button class="swap-button remove-skill-button" data-remove-skill="${item.id}">Remove listing</button>`
-          : `<button class="swap-button" data-swap="${item.id}">${isWanted ? "Offer to teach" : "Propose a swap"}</button>`}
+          ? `<button class="swap-button remove-skill-button" data-remove-skill="${escapeHtml(item.id)}">Remove listing</button>`
+          : `<button class="swap-button" data-swap="${escapeHtml(item.id)}">${isWanted ? "Offer to teach" : "Propose a swap"}</button>`}
       </div>
     </article>`;
 }
@@ -115,7 +164,7 @@ function swapRow(swap) {
   if (!item) return "";
   return `
     <article class="swap-row">
-      <span class="avatar card-avatar" style="background:${item.avatar}">${escapeHtml(item.initials)}</span>
+      <span class="avatar card-avatar" style="background:#537864">${escapeHtml(item.initials)}</span>
       <div class="swap-row-content">
         <h3>${escapeHtml(item.skill)} with ${escapeHtml(item.name.split(" ")[0])}</h3>
         <p>You offered <strong>${escapeHtml(swap.offer)}</strong> · Sent ${new Date(swap.createdAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</p>
@@ -144,10 +193,11 @@ function render() {
 
   if (isSwaps) {
     grid.className = "swaps-list";
-    grid.innerHTML = state.swaps.length
-      ? [...state.swaps].reverse().map(swapRow).join("")
+    const visibleSwaps = state.swaps.filter(swap => skills.some(skill => skill.id === swap.skillId));
+    grid.innerHTML = visibleSwaps.length
+      ? [...visibleSwaps].reverse().map(swapRow).join("")
       : `<div class="empty-state"><div class="empty-icon">↝</div><h3>Your first swap starts here</h3><p>Explore skills and propose an exchange with someone nearby.</p><button class="primary-button" id="explore-again">Explore skills</button></div>`;
-    $("#result-count").textContent = state.swaps.length ? `(${state.swaps.length})` : "";
+    $("#result-count").textContent = visibleSwaps.length ? `(${visibleSwaps.length})` : "";
     $("#empty-state").hidden = true;
   } else {
     const results = filteredSkills();
@@ -155,7 +205,13 @@ function render() {
     grid.innerHTML = results.map(skillCard).join("");
     $("#result-count").textContent = `(${results.length})`;
     $("#empty-state").hidden = results.length > 0;
-    if (!results.length && !state.query && state.category === "All") {
+    if (!results.length && listingsStatus !== "ready") {
+      $("#empty-state h3").textContent = listingsStatus === "loading" ? "Loading skills..." : listingsStatus === "signed-out" ? "Sign in to see skills" : "Could not load skills";
+      $("#empty-state p").textContent = listingsStatus === "loading" ? "Connecting to shared listings." : listingsStatus === "signed-out" ? "Listings are visible to signed-in users." : "Check your connection and Firestore setup, then reload the page.";
+      $("#clear-search").hidden = listingsStatus !== "signed-out";
+      $("#clear-search").textContent = "Sign in";
+    } else if (!results.length && !state.query && state.category === "All") {
+      $("#clear-search").hidden = false;
       $("#empty-state h3").textContent = state.view === "saved"
         ? "No saved skills yet"
         : state.view === "wanted"
@@ -168,6 +224,7 @@ function render() {
           : "Share what you know and start your local skill-swapping community.";
       $("#clear-search").textContent = state.view === "saved" ? "Explore skills" : state.view === "wanted" ? "Request a skill" : "Offer a skill";
     } else {
+      $("#clear-search").hidden = false;
       $("#empty-state h3").textContent = "No matches yet";
       $("#empty-state p").textContent = "Try another skill or explore a different category.";
       $("#clear-search").textContent = "Clear filters";
@@ -175,7 +232,7 @@ function render() {
   }
 
   contentSection.setAttribute("data-view", state.view);
-  $("#swap-count").textContent = state.swaps.length;
+  $("#swap-count").textContent = state.swaps.filter(swap => skills.some(skill => skill.id === swap.skillId)).length;
   $$(".nav-link").forEach(button => button.classList.toggle("active", button.dataset.view === state.view));
   $$(".filter-chip").forEach(button => button.classList.toggle("active", button.dataset.category === state.category));
   bindRenderedActions();
@@ -195,15 +252,18 @@ function bindRenderedActions() {
     render();
   }));
   $$("[data-swap]").forEach(button => button.addEventListener("click", () => openSwap(button.dataset.swap)));
-  $$("[data-remove-skill]").forEach(button => button.addEventListener("click", () => {
+  $$("[data-remove-skill]").forEach(button => button.addEventListener("click", async () => {
     const index = skills.findIndex(item => item.id === button.dataset.removeSkill && item.ownerId === auth?.currentUser?.uid);
-    if (index === -1) return;
-    skills.splice(index, 1);
-    state.saved.delete(button.dataset.removeSkill);
-    writeStorage("loop-user-skills", skills);
-    writeStorage("loop-saved", [...state.saved]);
-    render();
-    showToast("Listing removed");
+    if (index === -1 || !db) return;
+    button.disabled = true;
+    try {
+      await db.collection("skills").doc(button.dataset.removeSkill).delete();
+      showToast("Listing removed");
+    } catch (error) {
+      console.error("Could not remove listing:", error);
+      showToast("Could not remove listing. Please try again.");
+      button.disabled = false;
+    }
   }));
   $$("[data-confirm]").forEach(button => button.addEventListener("click", () => {
     const swap = state.swaps.find(item => item.id === button.dataset.confirm);
@@ -310,7 +370,9 @@ $("#sort-select").addEventListener("change", event => {
   render();
 });
 $("#clear-search").addEventListener("click", () => {
-  if (!state.query && state.category === "All" && state.view === "saved") {
+  if (listingsStatus === "signed-out") {
+    openAuth();
+  } else if (!state.query && state.category === "All" && state.view === "saved") {
     setView("offered");
   } else if (!state.query && state.category === "All" && filteredSkills().length === 0) {
     $("#offer-button").click();
@@ -340,7 +402,7 @@ $("#offer-button").addEventListener("click", () => {
   form.closest("dialog").showModal();
 });
 
-function publishSkill(event) {
+async function publishSkill(event) {
   event.preventDefault();
   const form = event.currentTarget;
   const dialog = form.closest("dialog");
@@ -348,6 +410,10 @@ function publishSkill(event) {
   if (!user) {
     dialog.close();
     openAuth();
+    return;
+  }
+  if (!db) {
+    showToast("Firestore could not load. Check your connection and try again.");
     return;
   }
   const values = Object.fromEntries(new FormData(form));
@@ -376,13 +442,17 @@ function publishSkill(event) {
     description: values.description.trim(),
     createdAt: new Date().toISOString()
   };
+  const submitButton = form.querySelector('button[type="submit"]');
+  submitButton.disabled = true;
   try {
-    writeStorage("loop-user-skills", [...skills, listing]);
-  } catch {
-    showToast("Could not save your skill. Check browser storage and try again.");
+    await db.collection("skills").doc(listing.id).set(listing);
+  } catch (error) {
+    console.error("Could not publish listing:", error);
+    showToast("Could not publish your skill. Check your connection and Firestore setup.");
+    submitButton.disabled = false;
     return;
   }
-  skills.push(listing);
+  submitButton.disabled = false;
   state.profile = { ...state.profile, location: listing.location, category: listing.category };
   if (type === "offered") state.profile.teaches = listing.skill;
   let profileSaved = true;
@@ -494,9 +564,28 @@ $("#theme-button").addEventListener("click", () => {
 });
 
 if (auth) {
-  auth.onAuthStateChanged(() => {
+  auth.onAuthStateChanged(user => {
+    const generation = ++authGeneration;
+    if (unsubscribeSkills) unsubscribeSkills();
+    unsubscribeSkills = null;
+    skills.length = 0;
+    listingsStatus = user ? (db ? "loading" : "error") : "signed-out";
     updateProfileUI();
     render();
+    if (!user || !db) return;
+    unsubscribeSkills = db.collection("skills").onSnapshot(snapshot => {
+      if (generation !== authGeneration) return;
+      skills.splice(0, skills.length, ...snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id })));
+      listingsStatus = "ready";
+      render();
+    }, error => {
+      if (generation !== authGeneration) return;
+      console.error("Could not load listings:", error);
+      skills.length = 0;
+      listingsStatus = "error";
+      render();
+    });
+    migrateLocalSkills(user, generation);
   });
 }
 

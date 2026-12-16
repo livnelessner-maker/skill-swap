@@ -1,6 +1,6 @@
 # Loop — Local Skill Swap
 
-A local-first skill exchange app. Discover skills, save people, sign in with Firebase, and propose swaps. Profile details and demo swap data stay in the browser's `localStorage`.
+A skill exchange app using Firebase Authentication and Firestore. Signed-in users can share skill listings; saved skills, profile preferences, and demo swap requests stay in the browser's `localStorage`.
 
 ## Run
 
@@ -25,6 +25,14 @@ The app supports email/password and Google sign-in after a one-time Firebase set
 
 Firebase web configuration is public client configuration, not an administrator secret. Keep service-account keys and admin credentials out of this project.
 
+## Enable shared skill listings
+
+1. In Firebase Console, open **Build > Firestore Database** and create a database in production mode. Choose the database location carefully; it cannot be changed later.
+2. Open the database **Rules** tab, replace its contents with `firestore.rules`, and publish the rules. Do not use test-mode rules for production.
+3. Sign in on the browser and origin where older listings were created. Listings belonging to that Firebase account are copied to Firestore automatically; the original local data remains untouched. `file://`, `localhost`, and the hosted site have separate browser storage.
+
+Only signed-in users can read listings. Only the owner can create or delete their listing; updates are not supported. Saved skills and swap requests are still local to one browser. Swap requests are not sent to other users.
+
 ## Features
 
 - First-visit tutorial, available again through **How to use Loop** in the footer
@@ -39,4 +47,4 @@ Firebase web configuration is public client configuration, not an administrator 
 
 ## Note
 
-Listings and swap requests are stored on the current device, not shared with other users. Swap requests are not sent to real people.
+Firestore must be created and the rules published before shared listings can work. A Firebase sign-in alone does not set up Firestore.

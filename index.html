@@ -127,7 +127,7 @@
     <a class="brand footer-brand" href="#"><span class="brand-mark">↝</span><span>loop</span></a>
     <p>Small exchanges. Big possibilities.</p>
     <button class="tutorial-open" id="tutorial-open" type="button" aria-label="How to use Loop">How to use Loop</button>
-    <span class="local-note"><span></span> Your data stays on this device</span>
+    <span class="local-note"><span></span> Listings shared with signed-in users</span>
   </footer>
 
   <dialog id="tutorial-dialog" class="modal tutorial-modal" aria-labelledby="tutorial-title" aria-describedby="tutorial-progress">
@@ -143,7 +143,7 @@
       <div class="tutorial-step">
         <span class="tutorial-number">01</span>
         <h3>Sign in to get started</h3>
-        <p>Use the profile button to sign in or create an account with email and password, or continue with Google. You can browse without signing in.</p>
+        <p>Use the profile button to sign in or create an account with email and password, or continue with Google. Sign in to see shared listings.</p>
       </div>
       <div class="tutorial-step" hidden>
         <span class="tutorial-number">02</span>
@@ -159,7 +159,7 @@
         <span class="tutorial-number">04</span>
         <h3>Try a swap</h3>
         <p>On someone else's card, choose <strong>Propose a swap</strong> or <strong>Offer to teach</strong>. You can view the request under <strong>My swaps</strong>.</p>
-        <p class="tutorial-notice"><strong>Local demo:</strong> Listings and swap requests stay in this browser. They are not shared with other users or sent to real people.</p>
+        <p class="tutorial-notice"><strong>Note:</strong> Listings are visible to signed-in users. Swap requests stay in this browser and are not sent to other people yet.</p>
       </div>
       <div class="tutorial-actions">
         <button class="outline-button" id="tutorial-back" type="button" hidden>Back</button>
@@ -200,7 +200,7 @@
       </select></label>
       <label>Describe your skill<textarea name="description" rows="3" required maxlength="180" placeholder="What will someone learn from you?"></textarea></label>
       <button class="primary-button full-button" type="submit">Publish offer</button>
-      <p class="form-note">Stored only in this browser. You can add more offers later.</p>
+      <p class="form-note">Visible to signed-in Loop users. You can add more offers later.</p>
     </form>
   </dialog>
 
@@ -221,7 +221,7 @@
       </select></label>
       <label>Describe what you want to learn<textarea name="description" rows="3" required maxlength="180" placeholder="What would you like help with?"></textarea></label>
       <button class="primary-button full-button" type="submit">Publish request</button>
-      <p class="form-note">Stored only in this browser. You can add more requests later.</p>
+      <p class="form-note">Visible to signed-in Loop users. You can add more requests later.</p>
     </form>
   </dialog>
 
@@ -266,6 +266,7 @@
   <script src="tutorial.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
   <script src="firebase-config.js"></script>
   <script src="app.js"></script>
 </body>

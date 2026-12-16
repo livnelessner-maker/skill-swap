@@ -1,0 +1,52 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    match /skills/{skillId} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.id == skillId
+        && request.resource.data.keys().hasOnly([
+          'id', 'type', 'listingId', 'ownerId', 'name', 'initials', 'avatar',
+          'location', 'skill', 'category', 'description', 'createdAt', 'wants'
+        ])
+        && request.resource.data.keys().hasAll([
+          'id', 'type', 'listingId', 'ownerId', 'name', 'initials', 'avatar',
+          'location', 'skill', 'category', 'description', 'createdAt'
+        ])
+        && request.resource.data.type in ['offered', 'wanted']
+        && request.resource.data.listingId is string
+        && request.resource.data.listingId.size() <= 150
+        && request.resource.data.name is string
+        && request.resource.data.name.size() <= 200
+        && request.resource.data.initials is string
+        && request.resource.data.initials.size() <= 10
+        && request.resource.data.avatar == '#537864'
+        && request.resource.data.location is string
+        && request.resource.data.location.size() <= 40
+        && request.resource.data.skill is string
+        && request.resource.data.skill.size() <= 40
+        && request.resource.data.category in ['Creative', 'Technology', 'Language', 'Wellness', 'Everyday']
+        && request.resource.data.description is string
+        && request.resource.data.description.size() <= 180
+        && request.resource.data.createdAt is string
+        && request.resource.data.createdAt.size() <= 40
+        && (!('wants' in request.resource.data)
+          || (request.resource.data.wants is string && request.resource.data.wants.size() <= 120));
+      allow update: if false;
+      allow delete: if signedIn() && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /users/{userId}/migratedSkills/{skillId} {
+      allow read: if signedIn() && request.auth.uid == userId;
+      allow create: if signedIn() && request.auth.uid == userId
+        && request.resource.data.keys().hasOnly(['migrated'])
+        && request.resource.data.migrated == true;
+      allow update, delete: if false;
+    }
+  }
+}
