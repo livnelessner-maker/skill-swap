@@ -155,6 +155,26 @@ service cloud.firestore {
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
           && request.resource.data.status in ['accepted', 'declined'])
         || ((resource.data.senderId == request.auth.uid || resource.data.recipientId == request.auth.uid)
+          && resource.data.status in ['pending', 'accepted', 'declined']
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['removalRequestedBy'])
+          && request.resource.data.removalRequestedBy == request.auth.uid
+          && (!('removalRequestedBy' in resource.data) || resource.data.removalRequestedBy == null))
+        || ((resource.data.senderId == request.auth.uid || resource.data.recipientId == request.auth.uid)
+          && resource.data.status in ['pending', 'accepted', 'declined']
+          && resource.data.removalRequestedBy in [resource.data.senderId, resource.data.recipientId]
+          && resource.data.removalRequestedBy != request.auth.uid
+          && (
+            (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['removalRequestedBy'])
+              && request.resource.data.removalRequestedBy == null)
+            || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+              && request.resource.data.status == 'deleting')
+          ))
+        || ((resource.data.senderId == request.auth.uid || resource.data.recipientId == request.auth.uid)
+          && resource.data.status in ['pending', 'accepted', 'declined']
+          && resource.data.removalRequestedBy == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['removalRequestedBy'])
+          && request.resource.data.removalRequestedBy == null)
+        || ((resource.data.senderId == request.auth.uid || resource.data.recipientId == request.auth.uid)
           && resource.data.status == 'accepted'
           && (
             (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['meetingType'])
@@ -177,7 +197,9 @@ service cloud.firestore {
               && request.resource.data.lessonUpdatedAt == request.time)
           ))
       );
-      allow delete: if false;
+      allow delete: if signedIn()
+        && (resource.data.senderId == request.auth.uid || resource.data.recipientId == request.auth.uid)
+        && resource.data.status == 'deleting';
 
       match /calendar/{userId} {
         function participant() {
@@ -193,7 +215,8 @@ service cloud.firestore {
           && request.resource.data.keys().hasAll(['intervals'])
           && request.resource.data.intervals is list
           && request.resource.data.intervals.size() <= 200;
-        allow delete: if false;
+        allow delete: if participant()
+          && get(/databases/$(database)/documents/swaps/$(swapId)).data.status == 'deleting';
       }
 
       match /availability/{slotId} {
@@ -215,10 +238,12 @@ service cloud.firestore {
           && request.resource.data.startsAt > request.time
           && request.resource.data.createdAt == request.time;
         allow update: if false;
-        allow delete: if participant() && resource.data.ownerId == request.auth.uid
-          && (!('scheduleKey' in get(/databases/$(database)/documents/swaps/$(swapId)).data)
-            || get(/databases/$(database)/documents/swaps/$(swapId)).data.scheduleKey != resource.data.key
-            || getAfter(/databases/$(database)/documents/swaps/$(swapId)).data.scheduleKey == null);
+        allow delete: if participant() && (
+          get(/databases/$(database)/documents/swaps/$(swapId)).data.status == 'deleting'
+          || (resource.data.ownerId == request.auth.uid
+            && (!('scheduleKey' in get(/databases/$(database)/documents/swaps/$(swapId)).data)
+              || get(/databases/$(database)/documents/swaps/$(swapId)).data.scheduleKey != resource.data.key
+              || getAfter(/databases/$(database)/documents/swaps/$(swapId)).data.scheduleKey == null)));
       }
 
       match /messages/{messageId} {
@@ -229,6 +254,7 @@ service cloud.firestore {
         }
         allow read: if participant();
         allow create: if participant()
+          && get(/databases/$(database)/documents/swaps/$(swapId)).data.status in ['pending', 'accepted', 'declined']
           && request.resource.data.keys().hasOnly(['senderId', 'text', 'createdAt'])
           && request.resource.data.keys().hasAll(['senderId', 'text', 'createdAt'])
           && request.resource.data.senderId == request.auth.uid
@@ -236,7 +262,9 @@ service cloud.firestore {
           && request.resource.data.text.size() > 0
           && request.resource.data.text.size() <= 1000
           && request.resource.data.createdAt == request.time;
-        allow update, delete: if false;
+        allow update: if false;
+        allow delete: if participant()
+          && get(/databases/$(database)/documents/swaps/$(swapId)).data.status == 'deleting';
       }
     }
   }

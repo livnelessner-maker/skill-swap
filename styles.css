@@ -165,12 +165,12 @@ h1 em { color: var(--green); font-weight: 400; }
 .empty-state p { color: var(--muted); font-size: 13px; margin: 0 0 20px; }
 
 .swaps-list { display: grid; gap: 14px; }
-.swap-row { display: flex; align-items: center; gap: 18px; padding: 20px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
+.swap-row { display: flex; flex-wrap: wrap; align-items: center; gap: 18px; padding: 20px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
 .swap-row-content { flex: 1; }
 .swap-row h3 { font-family: "DM Serif Display", Georgia, serif; font-size: 21px; margin: 0 0 5px; }
 .swap-row p { color: var(--muted); font-size: 12px; margin: 0; }
 .swap-row .swap-message { margin-top: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.swap-actions { display: flex; gap: 8px; }
+.swap-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .swap-chat-button { white-space: nowrap; }
 .status-pill { padding: 7px 10px; border-radius: 20px; background: #fff0d7; color: #8a5b22; font-size: 10px; font-weight: 700; text-transform: capitalize; }
 .status-pill.accepted { color: var(--green); background: var(--lime-light); }

@@ -43,6 +43,7 @@ Only signed-in users can read listings. Listings and new pending requests includ
 - Saved skills
 - Editable local profile
 - Swap requests with recipient acceptance or decline and private chat
+- Mutual swap removal: either person can request removal; the other can approve or decline
 - Shared unavailable-time calendar, daily/weekly profile availability, and confirmed lesson scheduling
 - Light and dark themes
 - Responsive mobile navigation
@@ -50,5 +51,7 @@ Only signed-in users can read listings. Listings and new pending requests includ
 ## Note
 
 Firestore must be created and the rules published before shared listings can work. A Firebase sign-in alone does not set up Firestore.
+
+After both participants agree to removal, Loop deletes the swap, messages, and shared calendar data permanently. Cleanup runs in the browser, not on a server. Keep Loop open until the swap disappears; if cleanup is interrupted, either participant can open Chat and select **Finish removal** to retry. Profile-wide repeating unavailable times are not deleted. Firestore rules require mutual approval but do not independently guarantee that every subcollection is empty before the swap is removed.
 
 Location choices are adapted from [GeoNames](https://www.geonames.org/) data downloaded 16 December 2026, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The list uses cities500 worldwide and populated places in Israel; duplicate names and historical or abandoned places were removed. The data may be incomplete.

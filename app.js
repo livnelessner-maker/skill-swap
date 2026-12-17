@@ -38,6 +38,7 @@ let nameListeners = new Map();
 let unsubscribeSwaps = [];
 let unsubscribeChat = null;
 let activeChat = null;
+const removingSwaps = new Set();
 let chatSending = false;
 let chatReady = false;
 let unsubscribeSchedule = null;
@@ -171,6 +172,9 @@ function skillCard(item) {
 
 function swapRow(swap) {
   const incoming = swap.recipientId === auth?.currentUser?.uid;
+  const deleting = swap.status === "deleting";
+  const requester = swap.removalRequestedBy;
+  const mine = requester === auth?.currentUser?.uid;
   const otherId = incoming ? swap.senderId : swap.recipientId;
   const otherName = swap.status === "accepted" && acceptedNames.get(otherId) || (incoming ? swap.senderName : swap.recipientName);
   const date = swap.createdAt?.toDate();
@@ -185,8 +189,15 @@ function swapRow(swap) {
       </div>
       <span class="status-pill ${swap.status === "accepted" ? "accepted" : ""}">${escapeHtml(swap.status)}</span>
       ${incoming && swap.status === "pending" ? `<div class="swap-actions"><button class="outline-button confirm-button" data-swap-response="${escapeHtml(swap.id)}" data-response="accepted">Accept</button><button class="outline-button confirm-button" data-swap-response="${escapeHtml(swap.id)}" data-response="declined">Decline</button></div>` : ""}
-      <button class="outline-button confirm-button swap-chat-button" data-open-chat="${escapeHtml(swap.id)}">Open chat</button>
+      ${!deleting ? `<button class="outline-button confirm-button swap-chat-button" data-open-chat="${escapeHtml(swap.id)}">Open chat</button>` : ""}
       ${swap.status === "accepted" ? `<button class="outline-button confirm-button" data-open-schedule="${escapeHtml(swap.id)}">Schedule</button>` : ""}
+      ${deleting
+        ? `<div class="swap-actions"><span>Removal approved. Cleanup must finish before this swap disappears.</span><button class="outline-button confirm-button" data-removal="${escapeHtml(swap.id)}" data-removal-action="retry" ${removingSwaps.has(swap.id) ? "disabled" : ""}>${removingSwaps.has(swap.id) ? "Removing..." : "Finish removal"}</button></div>`
+        : requester
+          ? mine
+            ? `<div class="swap-actions"><span>Waiting for removal approval</span><button class="outline-button confirm-button" data-removal="${escapeHtml(swap.id)}" data-removal-action="cancel">Cancel request</button></div>`
+            : `<div class="swap-actions"><span>Removal requested</span><button class="outline-button confirm-button" data-removal="${escapeHtml(swap.id)}" data-removal-action="approve">Approve removal</button><button class="outline-button confirm-button" data-removal="${escapeHtml(swap.id)}" data-removal-action="decline">Decline removal</button></div>`
+          : `<button class="outline-button confirm-button" data-removal="${escapeHtml(swap.id)}" data-removal-action="request">Request removal</button>`}
     </article>`;
 }
 
@@ -257,13 +268,25 @@ function render() {
   }
 
   contentSection.setAttribute("data-view", state.view);
-  $("#swap-count").textContent = state.incomingSwaps.filter(swap => swap.status === "pending").length;
+  $("#swap-count").textContent = [...state.incomingSwaps, ...state.outgoingSwaps]
+    .filter(swap => swap.status === "pending" && swap.recipientId === auth?.currentUser?.uid
+      || swap.removalRequestedBy && swap.removalRequestedBy !== auth?.currentUser?.uid && swap.status !== "deleting").length;
   $$(".nav-link").forEach(button => button.classList.toggle("active", button.dataset.view === state.view));
   $$(".filter-chip").forEach(button => button.classList.toggle("active", button.dataset.category === state.category));
   bindRenderedActions();
+  if (activeChat) {
+    const updated = [...state.incomingSwaps, ...state.outgoingSwaps].find(item => item.id === activeChat.id);
+    if (!updated || updated.status === "deleting") {
+      if ($("#chat-dialog").open) $("#chat-dialog").close();
+    } else {
+      activeChat = updated;
+    }
+  }
   if (activeSchedule) {
     const updated = [...state.incomingSwaps, ...state.outgoingSwaps].find(item => item.id === activeSchedule.id);
-    if (updated) {
+    if (!updated || updated.status !== "accepted") {
+      if ($("#schedule-dialog").open) $("#schedule-dialog").close();
+    } else {
       activeSchedule = updated;
       updateScheduleReadiness();
     }
@@ -316,8 +339,83 @@ function bindRenderedActions() {
   }));
   $$("[data-open-chat]").forEach(button => button.addEventListener("click", () => openChat(button.dataset.openChat)));
   $$("[data-open-schedule]").forEach(button => button.addEventListener("click", () => openSchedule(button.dataset.openSchedule)));
+  $$("[data-removal]").forEach(button => button.addEventListener("click", () => handleRemoval(button)));
   $("#explore-again")?.addEventListener("click", () => setView("offered"));
   $("#sign-in-swaps")?.addEventListener("click", openAuth);
+}
+
+async function finishRemoval(swapId) {
+  if (removingSwaps.has(swapId)) return;
+  const user = auth?.currentUser;
+  if (!user || !db) throw new Error("Sign in to finish removal.");
+  removingSwaps.add(swapId);
+  render();
+  try {
+    const ref = db.collection("swaps").doc(swapId);
+    for (const name of ["messages", "availability", "calendar"]) {
+      while (true) {
+        if (auth?.currentUser?.uid !== user.uid) throw new Error("Sign in again to finish removal.");
+        const snapshot = await ref.collection(name).limit(10).get({ source: "server" });
+        if (snapshot.empty) break;
+        const batch = db.batch();
+        snapshot.docs.forEach(doc => batch.delete(doc.ref));
+        await batch.commit();
+      }
+    }
+    await db.runTransaction(async transaction => {
+      const current = await transaction.get(ref);
+      if (!current.exists) return;
+      if (current.data().status !== "deleting") throw new Error("Removal has not been approved.");
+      transaction.delete(ref);
+    });
+    showToast("Swap and stored chat removed");
+  } finally {
+    removingSwaps.delete(swapId);
+    render();
+  }
+}
+
+async function handleRemoval(button) {
+  const user = auth?.currentUser;
+  const swapId = button.dataset.removal;
+  const action = button.dataset.removalAction;
+  if (!user || !db) return;
+  if (action === "approve" && !window.confirm("Permanently remove this swap, its messages, and its shared calendar? This cannot be undone.")) return;
+  button.disabled = true;
+  try {
+    if (action !== "retry") {
+      const ref = db.collection("swaps").doc(swapId);
+      await db.runTransaction(async transaction => {
+        const snapshot = await transaction.get(ref);
+        if (!snapshot.exists) throw new Error("This swap no longer exists.");
+        const swap = snapshot.data();
+        if (swap.senderId !== user.uid && swap.recipientId !== user.uid) throw new Error("You are not a participant.");
+        if (action === "request") {
+          if (swap.status === "deleting" || swap.removalRequestedBy) throw new Error("A removal request already exists.");
+          transaction.update(ref, { removalRequestedBy: user.uid });
+        } else if (action === "cancel") {
+          if (swap.status === "deleting" || swap.removalRequestedBy !== user.uid) throw new Error("The removal request has changed.");
+          transaction.update(ref, { removalRequestedBy: null });
+        } else {
+          if (swap.status === "deleting" || !swap.removalRequestedBy || swap.removalRequestedBy === user.uid) {
+            throw new Error("The removal request has changed.");
+          }
+          transaction.update(ref, action === "approve" ? { status: "deleting" } : { removalRequestedBy: null });
+        }
+      });
+    }
+    if (action === "approve" || action === "retry") {
+      await finishRemoval(swapId);
+    } else {
+      showToast(action === "request" ? "Removal requested" : action === "decline" ? "Removal declined" : "Removal request cancelled");
+    }
+  } catch (error) {
+    console.error("Could not update swap removal:", error);
+    showToast(action === "approve" || action === "retry"
+      ? "Removal incomplete. Open Chat and select Finish removal to retry."
+      : "Could not update the removal request. Please try again.");
+    button.disabled = false;
+  }
 }
 
 function updateProfileUI() {
@@ -399,18 +497,24 @@ $("#name-form").addEventListener("submit", async event => {
 function watchAcceptedNames() {
   const user = auth?.currentUser;
   if (!user || !db) return;
-  for (const swap of [...state.incomingSwaps, ...state.outgoingSwaps]) {
-    if (swap.status !== "accepted") continue;
+  const accepted = [...state.incomingSwaps, ...state.outgoingSwaps].filter(swap => swap.status === "accepted");
+  for (const [otherId, record] of nameListeners) {
+    if (accepted.some(swap => swap.id === record.swapId)) continue;
+    if (record.unsubscribe) record.unsubscribe();
+    nameListeners.delete(otherId);
+    acceptedNames.delete(otherId);
+  }
+  for (const swap of accepted) {
     const otherId = swap.senderId === user.uid ? swap.recipientId : swap.senderId;
     if (nameListeners.has(otherId)) continue;
     const generation = authGeneration;
-    const record = { unsubscribe: null };
+    const record = { unsubscribe: null, swapId: swap.id };
     nameListeners.set(otherId, record);
     db.collection("users").doc(otherId).collection("recurringAccess").doc(user.uid).set({ swapId: swap.id })
       .then(() => {
         if (generation !== authGeneration || nameListeners.get(otherId) !== record) return;
         record.unsubscribe = db.collection("users").doc(otherId).collection("settings").doc("name").onSnapshot(snapshot => {
-          if (generation !== authGeneration) return;
+          if (generation !== authGeneration || nameListeners.get(otherId) !== record) return;
           if (snapshot.exists) {
             const name = snapshot.data();
             acceptedNames.set(otherId, `${name.firstName} ${name.lastName}`);
@@ -423,12 +527,15 @@ function watchAcceptedNames() {
           }
           render();
         }, error => {
+          if (generation !== authGeneration || nameListeners.get(otherId) !== record) return;
+          acceptedNames.delete(otherId);
           console.error("Could not load accepted participant's name:", error);
           showToast("Could not load the other person's full name.");
+          render();
         });
       })
       .catch(error => {
-        if (generation !== authGeneration) return;
+        if (generation !== authGeneration || nameListeners.get(otherId) !== record) return;
         console.error("Could not access accepted participant's name:", error);
         nameListeners.delete(otherId);
         showToast("Could not load the other person's full name.");
@@ -471,7 +578,7 @@ function openSwap(id) {
 function openChat(id) {
   const user = auth?.currentUser;
   const swap = [...state.incomingSwaps, ...state.outgoingSwaps].find(item => item.id === id);
-  if (!user || !db || !swap || (swap.senderId !== user.uid && swap.recipientId !== user.uid)) {
+  if (!user || !db || !swap || swap.status === "deleting" || (swap.senderId !== user.uid && swap.recipientId !== user.uid)) {
     showToast("Could not open this conversation. Please reload and try again.");
     return;
   }
